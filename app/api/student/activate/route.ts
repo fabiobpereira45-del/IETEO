@@ -25,13 +25,20 @@ export async function POST(req: Request) {
             return NextResponse.json({ error: "Aluno não encontrado" }, { status: 404 })
         }
 
-        // 2. Activate student status
-        const { error: updateErr } = await supabase
-            .from('students')
-            .update({ status: 'active' })
-            .eq('id', studentId)
+        // 1. If student was marked inactive, do not automatically reactivate
+        if (student.status === 'inactive') {
+            return NextResponse.json({ success: true, message: "Aluno está com status inativo e não foi alterado." })
+        }
 
-        if (updateErr) throw updateErr
+        // 2. Activate student status only if currently pending
+        if (student.status === 'pending') {
+            const { error: updateErr } = await supabase
+                .from('students')
+                .update({ status: 'active' })
+                .eq('id', studentId)
+
+            if (updateErr) throw updateErr
+        }
 
         // 3. Check if Auth User already exists
         if (student.auth_user_id) {
@@ -39,8 +46,8 @@ export async function POST(req: Request) {
         }
 
         // 4. Create Auth User
-        const cleanCpf = student.cpf.replace(/\D/g, '')
-        const email = `${cleanCpf}@student.ieteo.com`
+        const cleanCpf = (student.cpf || "").replace(/\D/g, '')
+        const email = `${cleanCpf || studentId.substring(0, 8)}@student.ieteo.com`
         const password = "123456"
 
         // Use admin client to create user without confirmation

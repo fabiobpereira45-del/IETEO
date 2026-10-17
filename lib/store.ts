@@ -2434,14 +2434,21 @@ export async function updateStudent(id: string, data: {
   const { error } = await supabase.from('students').update(updateData).eq('id', id)
   if (error) throw new Error(error.message)
 
-  // Trigger activation if payment_status changed to paid
-  if (data.payment_status === 'paid') {
-    const baseUrl = process.env.NEXT_PUBLIC_APP_URL || (typeof window !== "undefined" ? window.location.origin : 'https://ieteo-dashboard.vercel.app')
-    fetch(`${baseUrl}/api/student/activate`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ studentId: id })
-    }).catch(e => console.error("Manual Activation trigger error:", e))
+  // Trigger activation only if student is paid, NOT marked inactive, and not yet provisioned
+  if (data.payment_status === 'paid' && data.status !== 'inactive') {
+    try {
+      const { data: stu } = await supabase.from('students').select('auth_user_id, status').eq('id', id).single()
+      if (stu && !stu.auth_user_id && stu.status !== 'inactive') {
+        const baseUrl = process.env.NEXT_PUBLIC_APP_URL || (typeof window !== "undefined" ? window.location.origin : 'https://ieteo-dashboard.vercel.app')
+        fetch(`${baseUrl}/api/student/activate`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ studentId: id })
+        }).catch(e => console.error("Manual Activation trigger error:", e))
+      }
+    } catch (e) {
+      // silent
+    }
   }
 }
 
