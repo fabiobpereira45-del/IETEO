@@ -120,6 +120,7 @@ GradeRow.displayName = "GradeRow";
 export function GradesManager({ isMaster, poloFilter }: { isMaster: boolean, poloFilter?: string }) {
     const [grades, setGrades] = useState<StudentGrade[]>([])
     const [students, setStudents] = useState<StudentProfile[]>([])
+    const [inactiveStudentIds, setInactiveStudentIds] = useState<Set<string>>(new Set())
     const [disciplines, setDisciplines] = useState<Discipline[]>([])
     const [loading, setLoading] = useState(true)
     const [syncLoading, setSyncLoading] = useState(false)
@@ -163,8 +164,11 @@ export function GradesManager({ isMaster, poloFilter }: { isMaster: boolean, pol
                 getClasses(),
                 getGradeSettings()
             ])
+            const activeStudents = studentsData.filter(s => s.status === 'active')
+            const inactiveIds = new Set(studentsData.filter(s => s.status !== 'active').map(s => s.id))
+            setInactiveStudentIds(inactiveIds)
             setGrades(gradesData)
-            setStudents(studentsData)
+            setStudents(activeStudents)
             setDisciplines(disciplinesData)
             setClasses(classesData)
             setGradeSettings(settingsData)
@@ -184,7 +188,10 @@ export function GradesManager({ isMaster, poloFilter }: { isMaster: boolean, pol
                 getStudents(),
                 getDisciplines()
             ])
-            setStudents(fetchedStudents)
+            const activeStudents = fetchedStudents.filter(s => s.status === 'active')
+            const inactiveIds = new Set(fetchedStudents.filter(s => s.status !== 'active').map(s => s.id))
+            setInactiveStudentIds(inactiveIds)
+            setStudents(activeStudents)
             setDisciplines(fetchedDisciplines)
             setFormDataLoaded(true)
         } catch (err: any) {
@@ -246,12 +253,21 @@ export function GradesManager({ isMaster, poloFilter }: { isMaster: boolean, pol
         const publicos: StudentGrade[] = [];
 
         allFiltered.forEach(g => {
+            // Se pertencer a aluno inativo ou pendente, oculta completamente
+            if ((g.studentId && inactiveStudentIds.has(g.studentId)) || (g.student_id && inactiveStudentIds.has(g.student_id))) {
+                return;
+            }
+
             const cleanId = g.studentIdentifier ? g.studentIdentifier.replace(/\D/g, '') : '';
             const student = (g.studentId ? studentMap.get(g.studentId) : null) ||
                             (g.student_id ? studentMap.get(g.student_id) : null) ||
                             (cleanId ? studentMap.get(cleanId) : null) || 
                             studentMap.get(g.studentIdentifier) ||
                             (g.studentIdentifier ? studentMap.get(g.studentIdentifier.toLowerCase().trim()) : null);
+
+            if (student && student.status !== 'active') {
+                return;
+            }
 
             let matchesClass = true;
             if (selectedClassId !== "all") {
@@ -269,7 +285,7 @@ export function GradesManager({ isMaster, poloFilter }: { isMaster: boolean, pol
         });
 
         return { matriculados, publicos };
-    }, [grades, searchTerm, selectedDisciplineId, statusFilter, gradeSettings, selectedClassId, studentMap]);
+    }, [grades, searchTerm, selectedDisciplineId, statusFilter, gradeSettings, selectedClassId, studentMap, inactiveStudentIds]);
 
     // 3. Pagination Logic
     const paginatedMatriculados = useMemo(() => {

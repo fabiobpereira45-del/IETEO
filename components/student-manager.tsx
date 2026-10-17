@@ -4,7 +4,8 @@ import { useState, useEffect, useMemo } from "react"
 import {
     Users, Plus, ShieldCheck, Mail, Loader2, CheckCircle2, User, Phone,
     MapPin, Building2, UserCircle2, MessageSquare, Search, Pencil, Trash2,
-    X, AlertTriangle, Eye, EyeOff, BookOpen, MessageCircle, Download, FileText
+    X, AlertTriangle, Eye, EyeOff, BookOpen, MessageCircle, Download, FileText,
+    UserX, RotateCcw
 } from "lucide-react"
 import { printEnrollmentCertificatePDF } from "@/lib/pdf"
 import jsPDF from "jspdf"
@@ -50,6 +51,7 @@ export function StudentManager({ isMaster, poloFilter }: { isMaster?: boolean; p
     const [search, setSearch] = useState("")
     const [filterClass, setFilterClass] = useState("all")
     const [filterPayment, setFilterPayment] = useState("all")
+    const [filterStatus, setFilterStatus] = useState("all")
     const [filterPolo, setFilterPolo] = useState<string>(poloFilter ?? "all")
 
     // Dialogs
@@ -145,11 +147,37 @@ export function StudentManager({ isMaster, poloFilter }: { isMaster?: boolean; p
         }
     }
 
+    async function handleReactivate(stu: StudentProfile) {
+        if (!confirm(`Deseja reativar o aluno ${stu.name}? Ele voltará a aparecer nas chamadas, notas e diários.`)) return
+        try {
+            await updateStudent(stu.id, {
+                status: "active"
+            })
+            await load()
+            alert(`Aluno ${stu.name} reativado com sucesso!`)
+        } catch (err: any) {
+            alert("Erro ao reativar aluno: " + (err.message || err))
+        }
+    }
+
+    async function handleInactivate(stu: StudentProfile) {
+        if (!confirm(`Deseja inativar o aluno ${stu.name}? Ele não aparecerá mais nas chamadas, notas e diários, mas o histórico financeiro será preservado.`)) return
+        try {
+            await updateStudent(stu.id, {
+                status: "inactive"
+            })
+            await load()
+            alert(`Aluno ${stu.name} inativado com sucesso!`)
+        } catch (err: any) {
+            alert("Erro ao inativar aluno: " + (err.message || err))
+        }
+    }
+
     // ─── Filtered list ────────────────────────────────────────────────────────
 
     const filtered = useMemo(() => {
         let list = students;
-        
+
         // Filter by Polo
         const effectivePolo = poloFilter && poloFilter !== "all" ? poloFilter : (filterPolo !== "all" ? filterPolo : null)
         if (effectivePolo) {
@@ -177,8 +205,13 @@ export function StudentManager({ isMaster, poloFilter }: { isMaster?: boolean; p
             list = list.filter(s => s.payment_status === filterPayment)
         }
 
+        // Filter by Status
+        if (filterStatus !== "all") {
+            list = list.filter(s => s.status === filterStatus)
+        }
+
         return list
-    }, [students, search, filterClass, filterPayment, filterPolo, poloFilter])
+    }, [students, search, filterClass, filterPayment, filterStatus, filterPolo, poloFilter])
 
     // ─── Create ───────────────────────────────────────────────────────────────
 
@@ -321,7 +354,7 @@ export function StudentManager({ isMaster, poloFilter }: { isMaster?: boolean; p
         const doc = new jsPDF()
         doc.setFontSize(18)
         doc.text("Relatório Geral de Alunos", 14, 20)
-        
+
         doc.setFontSize(10)
         doc.setTextColor(100)
         const classLabel = filterClass === "all" ? "Todas" : (classes.find(c => c.id === filterClass)?.name || "N/D")
@@ -357,7 +390,7 @@ export function StudentManager({ isMaster, poloFilter }: { isMaster?: boolean; p
         if (!bulkText.trim()) return
         setImporting(true)
         setBulkError("")
-        
+
         const lines = bulkText.split("\n").map(l => l.trim()).filter(Boolean)
         let successCount = 0
         let errors = []
@@ -371,10 +404,10 @@ export function StudentManager({ isMaster, poloFilter }: { isMaster?: boolean; p
 
             try {
                 const [bulkName, bulkCpf, bulkEmail, bulkPhone, bulkClassId] = parts
-                
+
                 // If it's a PDF export from somewhere else, it might have noise or different order.
                 // We'll assume: Nome; CPF; Email; Telefone; ID_Turma
-                
+
                 await registerStudentByAdmin({
                     name: bulkName?.trim() || "",
                     email: bulkEmail?.trim() || "",
@@ -481,6 +514,17 @@ export function StudentManager({ isMaster, poloFilter }: { isMaster?: boolean; p
                         <option value="bolsa100">Bolsa 100%</option>
                         <option value="bolsa50">Bolsa 50%</option>
                     </select>
+
+                    <select
+                        value={filterStatus}
+                        onChange={e => setFilterStatus(e.target.value)}
+                        className="h-12 px-4 rounded-xl border border-border/50 bg-card text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all min-w-[150px]"
+                    >
+                        <option value="all">Status Conta (Todos)</option>
+                        <option value="active">Somente Ativos</option>
+                        <option value="pending">Aguardando Pagto</option>
+                        <option value="inactive">Inativos</option>
+                    </select>
                 </div>
             </div>
 
@@ -488,7 +532,7 @@ export function StudentManager({ isMaster, poloFilter }: { isMaster?: boolean; p
             <div className="bg-card border border-border/50 rounded-2xl overflow-hidden premium-shadow relative">
                 {/* Scroll Indicator (Visual only) */}
                 <div className="absolute right-0 top-0 bottom-0 w-8 bg-gradient-to-l from-black/5 to-transparent pointer-events-none md:hidden" />
-                
+
                 <div className="overflow-x-auto scrollbar-thin scrollbar-thumb-muted-foreground/20">
                     <table className="w-full text-sm min-w-[600px] sm:min-w-0">
                         <thead>
@@ -820,11 +864,11 @@ export function StudentManager({ isMaster, poloFilter }: { isMaster?: boolean; p
                         <div className="flex flex-col gap-1.5">
                             <Label className="text-xs">Alterar Senha (Opcional)</Label>
                             <div className="relative">
-                                <Input 
-                                    type={showEditPassword ? "text" : "password"} 
-                                    className="pr-8 text-sm h-9" 
-                                    value={editPassword} 
-                                    onChange={e => setEditPassword(e.target.value)} 
+                                <Input
+                                    type={showEditPassword ? "text" : "password"}
+                                    className="pr-8 text-sm h-9"
+                                    value={editPassword}
+                                    onChange={e => setEditPassword(e.target.value)}
                                     placeholder="Deixe em branco para manter a atual"
                                 />
                                 <button type="button" onClick={() => setShowEditPassword(p => !p)} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
@@ -939,11 +983,11 @@ export function StudentManager({ isMaster, poloFilter }: { isMaster?: boolean; p
                     <DialogHeader>
                         <DialogTitle>Importar Alunos em Lote</DialogTitle>
                         <DialogDescription>
-                            Cole abaixo a lista de alunos separados por ponto e vírgula (;). 
+                            Cole abaixo a lista de alunos separados por ponto e vírgula (;).
                             <br />Formato: <code className="bg-muted px-1 rounded text-xs">Nome; CPF; Email; Telefone; ID_da_Turma</code>
                         </DialogDescription>
                     </DialogHeader>
-                    
+
                     <div className="flex flex-col gap-4 py-4">
                         {bulkError && (
                             <div className="bg-destructive/10 text-destructive p-3 rounded-xl text-xs font-semibold flex items-center gap-2">
@@ -957,7 +1001,7 @@ export function StudentManager({ isMaster, poloFilter }: { isMaster?: boolean; p
                             className="h-64 font-mono text-xs rounded-xl border-border/50 bg-muted/20"
                         />
                         <div className="text-[10px] text-muted-foreground bg-muted/30 p-3 rounded-lg border border-border/30">
-                            <strong>Dicas:</strong> 
+                            <strong>Dicas:</strong>
                             <ul className="list-disc ml-4 space-y-1 mt-1">
                                 <li>Para o ID da Turma, use 'none' se não quiser vincular agora.</li>
                                 <li>A senha padrão para todos os novos alunos será '123456'.</li>

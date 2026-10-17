@@ -174,7 +174,7 @@ export function ClassManager({ poloFilter }: { poloFilter?: string }) {
             return a.name.localeCompare(b.name)
         })
         setClasses(sortedCls)
-        setStudents(stds)
+        setStudents(stds.filter(s => s.status === 'active'))
         setLoading(false)
     }, [poloFilter])
 

@@ -59,7 +59,8 @@ export function AttendanceManager({ poloFilter }: { poloFilter?: string }) {
             }
             
             const [st, cl] = await Promise.all([getStudents(poloFilter), getClasses(poloFilter)])
-            setStudents(st)
+            const activeStudents = st.filter(s => s.status === 'active')
+            setStudents(activeStudents)
             setClasses(cl)
             setDisciplines(d)
             setLoading(false)
@@ -140,11 +141,12 @@ export function AttendanceManager({ poloFilter }: { poloFilter?: string }) {
         }))
     }
 
-    // Filter students based on search and class
+    // Filter students based on search, class and active status
     const filteredStudents = students.filter(s => {
         const matchSearch = s.name.toLowerCase().includes(searchTerm.toLowerCase()) || s.enrollment_number.includes(searchTerm)
         const matchClass = selectedClassId === "all" || s.class_id === selectedClassId
-        return matchSearch && matchClass
+        const isActive = s.status === 'active'
+        return matchSearch && matchClass && isActive
     })
 
     return (

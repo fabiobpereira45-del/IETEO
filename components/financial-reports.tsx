@@ -147,7 +147,7 @@ export function FinancialReports() {
                 supabase.from('classes').select('*').order('name')
             ])
             setCharges(ch)
-            setStudents(st)
+            setStudents(st.filter(s => s.status === 'active'))
             setExpenses(ex)
             setProLabore(pl)
             setClasses(clResult.data || [])
@@ -246,8 +246,10 @@ export function FinancialReports() {
         .filter(e => e.status === "paid")
         .reduce((a, e) => a + e.amount, 0)
 
+    const activeStudentIds = new Set(students.map(s => s.id))
+
     const totalPendente = charges
-        .filter(c => (c.type as any) !== "expense" && c.status !== "paid" && c.status !== "cancelled" && c.status !== "bolsa100" && c.status !== "bolsa50" && c.status !== "isento")
+        .filter(c => (c.type as any) !== "expense" && c.status !== "paid" && c.status !== "cancelled" && c.status !== "bolsa100" && c.status !== "bolsa50" && c.status !== "isento" && (!c.studentId || activeStudentIds.has(c.studentId)))
         .reduce((a, c) => a + c.amount, 0)
 
     if (loading) {
