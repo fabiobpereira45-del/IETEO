@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { CalendarDays, Save, CheckCircle2, User, Search, RefreshCw, AlertCircle, Download, Bell, MessageSquareWarning, MessageCircle } from "lucide-react"
+import { CalendarDays, Save, CheckCircle2, User, Search, RefreshCw, AlertCircle, Download, Bell, MessageSquareWarning, MessageCircle, ClipboardCheck } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -20,7 +20,7 @@ import {
     getDisciplines, getStudents, getAttendances, saveAttendance, getProfessorSession, getDisciplinesByProfessor, getClasses,
     getAttendanceLock, lockAttendance, unlockAttendance, getAttendanceAnalysis, triggerAttendanceAlerts
 } from "@/lib/store"
-import { printAttendanceReportPDF, printDailyAttendancePDF, printAttendanceAnalysisPDF } from "@/lib/pdf"
+import { printAttendanceReportPDF, printDailyAttendancePDF, printAttendanceAnalysisPDF, printManualAttendanceSheetPDF } from "@/lib/pdf"
 
 export function AttendanceManager({ poloFilter }: { poloFilter?: string }) {
     const [disciplines, setDisciplines] = useState<Discipline[]>([])
@@ -163,6 +163,33 @@ export function AttendanceManager({ poloFilter }: { poloFilter?: string }) {
                 </div>
                 
                 <div className="flex items-center gap-3">
+                    <Button 
+                        variant="outline" 
+                        onClick={() => {
+                            const discName = selectedDisciplineId !== "none" ? (disciplines.find(d => d.id === selectedDisciplineId)?.name || "") : "Teologia Geral"
+                            const currentClass = classes.find(c => c.id === selectedClassId)
+                            const className = selectedClassId !== "all" ? (currentClass?.name || "Turma") : "Todas as Turmas"
+                            const shiftLabel = currentClass ? (currentClass.shift === 'evening' ? 'Noite' : currentClass.shift === 'morning' ? 'Manhã' : 'Tarde') : "Noite"
+                            const formattedDate = selectedDate ? selectedDate.split('-').reverse().join('/') : new Date().toLocaleDateString('pt-BR')
+                            
+                            printManualAttendanceSheetPDF({
+                                className,
+                                disciplineName: discName,
+                                professorName: session?.name || "Professor IETEO",
+                                date: formattedDate,
+                                shift: shiftLabel,
+                                students: filteredStudents,
+                                extraBlankRows: 5
+                            })
+                        }}
+                        className="border-emerald-600 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 font-bold shadow-sm h-10 px-4 flex items-center gap-2"
+                        title="Imprimir Folha A4 com caixas P / F / J para chamada manual na aula"
+                    >
+                        <ClipboardCheck className="h-4 w-4 text-emerald-700" />
+                        <span className="hidden sm:inline">Folha Chamada Manual</span>
+                        <span className="sm:hidden">Chamada Manual</span>
+                    </Button>
+
                     <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                             <Button variant="outline" className="border-primary text-primary hover:bg-primary/5 font-bold shadow-sm h-10 px-6">
@@ -171,6 +198,34 @@ export function AttendanceManager({ poloFilter }: { poloFilter?: string }) {
                             </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end" className="w-64 p-2 rounded-xl shadow-xl border-border">
+                            <DropdownMenuItem 
+                                className="flex items-center gap-3 py-3 px-4 cursor-pointer focus:bg-emerald-50 focus:text-emerald-700 rounded-lg transition-colors border-b border-border/50 mb-1"
+                                onClick={() => {
+                                    const discName = selectedDisciplineId !== "none" ? (disciplines.find(d => d.id === selectedDisciplineId)?.name || "") : "Teologia Geral"
+                                    const currentClass = classes.find(c => c.id === selectedClassId)
+                                    const className = selectedClassId !== "all" ? (currentClass?.name || "Turma") : "Todas as Turmas"
+                                    const shiftLabel = currentClass ? (currentClass.shift === 'evening' ? 'Noite' : currentClass.shift === 'morning' ? 'Manhã' : 'Tarde') : "Noite"
+                                    const formattedDate = selectedDate ? selectedDate.split('-').reverse().join('/') : new Date().toLocaleDateString('pt-BR')
+                                    
+                                    printManualAttendanceSheetPDF({
+                                        className,
+                                        disciplineName: discName,
+                                        professorName: session?.name || "Professor IETEO",
+                                        date: formattedDate,
+                                        shift: shiftLabel,
+                                        students: filteredStudents,
+                                        extraBlankRows: 5
+                                    })
+                                }}
+                            >
+                                <div className="p-2 rounded-lg bg-emerald-100 text-emerald-700">
+                                    <ClipboardCheck className="h-4 w-4" />
+                                </div>
+                                <div className="flex flex-col">
+                                    <span className="font-bold text-xs uppercase tracking-tight text-emerald-800">Folha de Chamada Manual</span>
+                                    <span className="text-[10px] text-muted-foreground">A4 com caixas P / F / J e 5 linhas extras</span>
+                                </div>
+                            </DropdownMenuItem>
                             <DropdownMenuItem 
                                 className="flex items-center gap-3 py-3 px-4 cursor-pointer focus:bg-primary/5 focus:text-primary rounded-lg transition-colors"
                                 onClick={async () => {

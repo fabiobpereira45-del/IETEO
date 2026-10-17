@@ -1229,6 +1229,414 @@ export function printDailyAttendancePDF(date: string, disciplineName: string, st
 
   openAndPrintHTML(html, 1000, 800)
 }
+
+export function printManualAttendanceSheetPDF({
+  className = "Turma Alpha",
+  disciplineName = "Teologia Sistemática I",
+  professorName = "Fábio Barreto",
+  date = new Date().toLocaleDateString('pt-BR'),
+  shift = "Noite",
+  lessonNumber = "01",
+  students = [],
+  extraBlankRows = 5
+}: {
+  className?: string
+  disciplineName?: string
+  professorName?: string
+  date?: string
+  shift?: string
+  lessonNumber?: string
+  students?: { id?: string | number; name: string; enrollment_number?: string }[]
+  extraBlankRows?: number
+}): void {
+  const sortedStudents = [...students].sort((a, b) => (a.name || "").localeCompare(b.name || ""))
+
+  let tableRows = ""
+  sortedStudents.forEach((s, idx) => {
+    const num = String(idx + 1).padStart(2, "0")
+    tableRows += `
+      <tr style="height: 23px;">
+        <td style="width: 28px; text-align: center; font-weight: 800; color: #64748b; font-size: 10px; padding: 3px 5px; border-bottom: 1px solid #cbd5e1; border-right: 1px solid #cbd5e1;">${num}</td>
+        <td style="width: 88px; font-family: monospace; font-size: 9.5px; color: #334155; text-align: center; padding: 3px 5px; border-bottom: 1px solid #cbd5e1; border-right: 1px solid #cbd5e1;">${s.enrollment_number || "—"}</td>
+        <td style="font-weight: 600; color: #0f172a; font-size: 10.5px; padding: 3px 6px; border-bottom: 1px solid #cbd5e1; border-right: 1px solid #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 230px;">${s.name}</td>
+        <td style="width: 115px; text-align: center; padding: 3px 4px; border-bottom: 1px solid #cbd5e1; border-right: 1px solid #cbd5e1;">
+          <div style="display: inline-flex; gap: 6px; align-items: center; justify-content: center;">
+            <span style="display:inline-block; width:22px; height:19px; line-height:17px; text-align:center; font-size:9.5px; font-weight:800; border:1.4px solid #16a34a; color:#15803d; background:#f0fdf4; border-radius:3px;">P</span>
+            <span style="display:inline-block; width:22px; height:19px; line-height:17px; text-align:center; font-size:9.5px; font-weight:800; border:1.4px solid #dc2626; color:#b91c1c; background:#fef2f2; border-radius:3px;">F</span>
+            <span style="display:inline-block; width:22px; height:19px; line-height:17px; text-align:center; font-size:9.5px; font-weight:800; border:1.4px solid #d97706; color:#b45309; background:#fffbeb; border-radius:3px;">J</span>
+          </div>
+        </td>
+        <td style="width: 125px; border-bottom: 1px solid #cbd5e1; padding: 3px 5px;"></td>
+      </tr>
+    `
+  })
+
+  // Add extra blank rows for walk-ins / new students
+  for (let i = 0; i < extraBlankRows; i++) {
+    const num = String(sortedStudents.length + i + 1).padStart(2, "0")
+    tableRows += `
+      <tr style="height: 23px; background: #fafafa;">
+        <td style="width: 28px; text-align: center; font-weight: 700; color: #94a3b8; font-size: 10px; padding: 3px 5px; border-bottom: 1px solid #cbd5e1; border-right: 1px solid #cbd5e1;">${num}</td>
+        <td style="width: 88px; font-size: 9.5px; color: #94a3b8; text-align: center; padding: 3px 5px; border-bottom: 1px solid #cbd5e1; border-right: 1px solid #cbd5e1;">—</td>
+        <td style="padding: 3px 6px; border-bottom: 1px solid #cbd5e1; border-right: 1px solid #cbd5e1;">
+          <div style="border-bottom: 1px dotted #cbd5e1; height: 13px;"></div>
+        </td>
+        <td style="width: 115px; text-align: center; padding: 3px 4px; border-bottom: 1px solid #cbd5e1; border-right: 1px solid #cbd5e1;">
+          <div style="display: inline-flex; gap: 6px; align-items: center; justify-content: center;">
+            <span style="display:inline-block; width:22px; height:19px; line-height:17px; text-align:center; font-size:9.5px; font-weight:800; border:1.4px solid #16a34a; color:#15803d; background:#f0fdf4; border-radius:3px;">P</span>
+            <span style="display:inline-block; width:22px; height:19px; line-height:17px; text-align:center; font-size:9.5px; font-weight:800; border:1.4px solid #dc2626; color:#b91c1c; background:#fef2f2; border-radius:3px;">F</span>
+            <span style="display:inline-block; width:22px; height:19px; line-height:17px; text-align:center; font-size:9.5px; font-weight:800; border:1.4px solid #d97706; color:#b45309; background:#fffbeb; border-radius:3px;">J</span>
+          </div>
+        </td>
+        <td style="width: 125px; border-bottom: 1px solid #cbd5e1; padding: 3px 5px;"></td>
+      </tr>
+    `
+  }
+
+  const html = `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <title>Diário de Classe - Chamada Manual - ${className}</title>
+  <style>
+    @page {
+      size: A4 portrait;
+      margin: 7mm 9mm 7mm 9mm;
+    }
+    * {
+      box-sizing: border-box;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      margin: 0;
+      padding: 0;
+      color: #0f172a;
+      background: #ffffff;
+      font-size: 11px;
+      line-height: 1.25;
+    }
+    .sheet {
+      width: 100%;
+      max-width: 194mm;
+      margin: 0 auto;
+    }
+    .header-box {
+      border: 1.5px solid #1e3a5f;
+      border-radius: 6px;
+      padding: 7px 10px;
+      margin-bottom: 7px;
+      background: #ffffff;
+    }
+    .header-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1.5px solid #1e3a5f;
+      padding-bottom: 5px;
+      margin-bottom: 5px;
+    }
+    .brand-title {
+      font-size: 13px;
+      font-weight: 800;
+      color: #1e3a5f;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      margin: 0;
+    }
+    .brand-sub {
+      font-size: 9px;
+      color: #475569;
+      margin-top: 1px;
+    }
+    .badge-doc {
+      display: inline-block;
+      background: #f1f5f9;
+      border: 1.2px solid #cbd5e1;
+      color: #0f2942;
+      font-weight: 800;
+      font-size: 10px;
+      padding: 3px 8px;
+      border-radius: 4px;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+    }
+    .meta-grid {
+      display: grid;
+      grid-template-columns: 1fr 1.6fr 1fr 1.2fr;
+      gap: 5px 12px;
+      font-size: 10px;
+      border-bottom: 1px dashed #cbd5e1;
+      padding-bottom: 5px;
+      margin-bottom: 5px;
+    }
+    .meta-item label {
+      display: block;
+      font-size: 8.5px;
+      text-transform: uppercase;
+      font-weight: 700;
+      color: #64748b;
+      margin-bottom: 1px;
+    }
+    .meta-item span {
+      font-size: 10.5px;
+      font-weight: 700;
+      color: #0f172a;
+    }
+    .content-row {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      font-size: 9.5px;
+    }
+    .content-row label {
+      font-size: 8.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      color: #64748b;
+      white-space: nowrap;
+    }
+    .content-row .line {
+      flex: 1;
+      border-bottom: 1px dotted #94a3b8;
+      height: 12px;
+    }
+    .instruction-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 5px;
+      padding: 4px 8px;
+      margin-bottom: 6px;
+      font-size: 9px;
+      color: #334155;
+    }
+    .legend {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      font-weight: 600;
+    }
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .table-container {
+      border: 1.2px solid #cbd5e1;
+      border-radius: 5px;
+      overflow: hidden;
+      margin-bottom: 6px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+    }
+    thead th {
+      background: #1e3a5f;
+      color: #ffffff;
+      font-size: 9px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.3px;
+      padding: 5px 6px;
+      border-right: 1px solid #334e68;
+    }
+    thead th:last-child {
+      border-right: none;
+    }
+    tbody tr:nth-child(even):not(.extra-row) {
+      background: #f8fafc;
+    }
+    .summary-card {
+      background: #f8fafc;
+      border: 1.2px solid #cbd5e1;
+      border-radius: 5px;
+      padding: 6px 10px;
+      margin-bottom: 8px;
+    }
+    .summary-grid {
+      display: grid;
+      grid-template-columns: 1.3fr 1.7fr;
+      gap: 12px;
+      align-items: center;
+    }
+    .counters {
+      display: flex;
+      gap: 12px;
+      font-size: 9.5px;
+      font-weight: 600;
+    }
+    .counter-box {
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      padding: 2px 7px;
+      border-radius: 3px;
+      font-weight: 800;
+      color: #0f172a;
+    }
+    .protocol-box {
+      border-left: 1.5px solid #cbd5e1;
+      padding-left: 12px;
+      font-size: 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .signatures {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 30px;
+      padding-top: 10px;
+      margin-bottom: 6px;
+    }
+    .sig-col {
+      text-align: center;
+    }
+    .sig-line {
+      border-top: 1.2px solid #0f172a;
+      margin-bottom: 3px;
+    }
+    .sig-title {
+      font-size: 9px;
+      font-weight: 800;
+      color: #0f172a;
+    }
+    .sig-sub {
+      font-size: 8px;
+      color: #64748b;
+    }
+    .footer-doc {
+      text-align: center;
+      font-size: 7.5px;
+      color: #94a3b8;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+    }
+  </style>
+</head>
+<body>
+  <div class="sheet">
+    <div class="header-box">
+      <div class="header-top">
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <div style="background: #1e3a5f; color: #fff; font-weight: 900; font-size: 12px; padding: 4px 7px; border-radius: 4px;">IETEO</div>
+          <div>
+            <h1 class="brand-title">INSTITUTO DE ENSINO TEOLÓGICO — IETEO</h1>
+            <div class="brand-sub">Campus Salvador / Polo Regional &bull; Secretaria & Coordenação Acadêmica</div>
+          </div>
+        </div>
+        <div>
+          <span class="badge-doc">DIÁRIO DE CLASSE &bull; CHAMADA MANUAL</span>
+        </div>
+      </div>
+
+      <div class="meta-grid">
+        <div class="meta-item">
+          <label>TURMA</label>
+          <span>${className}</span>
+        </div>
+        <div class="meta-item">
+          <label>DISCIPLINA</label>
+          <span>${disciplineName}</span>
+        </div>
+        <div class="meta-item">
+          <label>DATA DA AULA</label>
+          <span>${date}</span>
+        </div>
+        <div class="meta-item">
+          <label>TURNO / HORÁRIO</label>
+          <span>${shift} (Aula nº ${lessonNumber})</span>
+        </div>
+      </div>
+
+      <div style="display: flex; gap: 16px; margin-bottom: 4px; font-size: 10px;">
+        <div><strong style="color: #64748b; font-size: 8.5px; text-transform: uppercase;">PROFESSOR(A):</strong> <span style="font-weight: 700; color: #0f172a;">${professorName}</span></div>
+      </div>
+
+      <div class="content-row">
+        <label>CONTEÚDO PROGRAMÁTICO / TEMA MINISTRADO:</label>
+        <div class="line"></div>
+      </div>
+    </div>
+
+    <div class="instruction-bar">
+      <div>
+        <strong>Instruções ao Professor:</strong> Assinale a presença com caneta esferográfica. Ao término da aula, confira os totais e entregue para lançamento.
+      </div>
+      <div class="legend">
+        <span class="legend-item"><span style="display:inline-block; width:15px; height:14px; line-height:12px; text-align:center; font-size:8.5px; font-weight:800; border:1px solid #16a34a; color:#15803d; background:#f0fdf4; border-radius:2px;">P</span> Presença</span>
+        <span class="legend-item"><span style="display:inline-block; width:15px; height:14px; line-height:12px; text-align:center; font-size:8.5px; font-weight:800; border:1px solid #dc2626; color:#b91c1c; background:#fef2f2; border-radius:2px;">F</span> Falta</span>
+        <span class="legend-item"><span style="display:inline-block; width:15px; height:14px; line-height:12px; text-align:center; font-size:8.5px; font-weight:800; border:1px solid #d97706; color:#b45309; background:#fffbeb; border-radius:2px;">J</span> Justificada</span>
+      </div>
+    </div>
+
+    <div class="table-container">
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 28px; text-align: center;">Nº</th>
+            <th style="width: 88px; text-align: center;">MATRÍCULA</th>
+            <th>NOME COMPLETO DO ALUNO</th>
+            <th style="width: 115px; text-align: center;">FREQUÊNCIA</th>
+            <th style="width: 125px; text-align: center;">OBSERVAÇÕES / RUBRICA</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${tableRows}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="summary-card">
+      <div class="summary-grid">
+        <div class="counters">
+          <div>Alunos: <span class="counter-box">${sortedStudents.length}</span></div>
+          <div>Presentes: <span class="counter-box">&nbsp;&nbsp;&nbsp;&nbsp;</span></div>
+          <div>Faltas: <span class="counter-box">&nbsp;&nbsp;&nbsp;&nbsp;</span></div>
+          <div>Justificadas: <span class="counter-box">&nbsp;&nbsp;&nbsp;&nbsp;</span></div>
+        </div>
+        <div class="protocol-box">
+          <div style="font-weight: 700; color: #0f172a; text-transform: uppercase; font-size: 8.5px;">Protocolo de Lançamento Digital no Sistema</div>
+          <div style="display: flex; gap: 14px; align-items: center; color: #334155;">
+            <span><span style="display:inline-block; width:11px; height:11px; border:1.2px solid #64748b; border-radius:2px; vertical-align:-2px; margin-right:3px;"></span> Pendente</span>
+            <span style="color: #166534;"><span style="display:inline-block; width:11px; height:11px; border:1.2px solid #166534; border-radius:2px; vertical-align:-2px; margin-right:3px;"></span> Lançado no Sistema</span>
+          </div>
+          <div style="display: flex; gap: 8px; color: #475569; font-size: 8.5px; margin-top: 1px;">
+            <span>Lançado por: <span style="border-bottom: 1px dotted #94a3b8; min-width: 85px; display: inline-block;"></span></span>
+            <span>Data: <span style="border-bottom: 1px dotted #94a3b8; min-width: 55px; display: inline-block;"></span></span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="signatures">
+      <div class="sig-col">
+        <div class="sig-line"></div>
+        <div class="sig-title">Assinatura do(a) Professor(a)</div>
+        <div class="sig-sub">${professorName}</div>
+      </div>
+      <div class="sig-col">
+        <div class="sig-line"></div>
+        <div class="sig-title">Secretaria Acadêmica / Coordenação</div>
+        <div class="sig-sub">Conferência & Lançamento Digital</div>
+      </div>
+    </div>
+
+    <div class="footer-doc">
+      IETEO DIGITAL &bull; Instituto de Ensino Teológico &bull; Folha Gerada em ${date} &bull; Diário Oficial de Frequência
+    </div>
+  </div>
+</body>
+</html>`
+
+  openAndPrintHTML(html, 1020, 850)
+}
+
 export function printProLaboreReceipt(data: {
   professorName: string,
   disciplineName: string,

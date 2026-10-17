@@ -1,9 +1,10 @@
 "use client"
 
 import { useState, useEffect, useCallback } from "react"
-import { Plus, Trash2, Pencil, Save, X, Users, Clock, GraduationCap, Loader2, Calendar, Link, Check, Copy, BookOpen } from "lucide-react"
+import { Plus, Trash2, Pencil, Save, X, Users, Clock, GraduationCap, Loader2, Calendar, Link, Check, Copy, BookOpen, ClipboardCheck } from "lucide-react"
 import { getClasses, addClass, updateClass, deleteClass, getStudents, POLOS, backfillClassCurriculumFromGlobalGrade, type ClassRoom, type StudentProfile } from "@/lib/store"
 import { ClassCurriculumManager } from "@/components/class-curriculum-manager"
+import { printManualAttendanceSheetPDF } from "@/lib/pdf"
 import jsPDF from "jspdf"
 import autoTable from "jspdf-autotable"
 
@@ -411,6 +412,19 @@ export function ClassManager({ poloFilter }: { poloFilter?: string }) {
                                             <svg className="h-4 w-4 text-red-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                                             </svg>
+                                        </button>
+                                        <button 
+                                            onClick={() => printManualAttendanceSheetPDF({
+                                                className: c.name,
+                                                shift: SHIFT_LABEL[c.shift] || c.shift,
+                                                students: students.filter(s => s.class_id === c.id),
+                                                date: new Date().toLocaleDateString('pt-BR'),
+                                                extraBlankRows: 5
+                                            })}
+                                            className="p-2 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 transition-colors" 
+                                            title="Imprimir Folha de Chamada Manual da Aula (A4 com caixas P/F/J e 5 linhas extras)"
+                                        >
+                                            <ClipboardCheck className="h-4 w-4 text-emerald-700" />
                                         </button>
                                         <button onClick={() => copyLink(c.id)} className="p-2 rounded-lg border border-accent/30 bg-accent/5 hover:bg-accent/10 transition-colors" title="Copiar Link de Matrícula">
                                             <Link className="h-4 w-4 text-accent" />
