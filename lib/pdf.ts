@@ -905,7 +905,16 @@ export function printFinancialReportPDF(charges: FinancialCharge[], students: St
 }
 
 export function printStudentFinancialReportPDF(student: StudentProfile, charges: FinancialCharge[]): void {
-  const studentCharges = charges.filter(c => c.studentId === student.id).sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime())
+  const studentCharges = charges
+    .filter(c => c.studentId === student.id)
+    .sort((a, b) => {
+      if (a.type === 'enrollment' && b.type !== 'enrollment') return -1;
+      if (b.type === 'enrollment' && a.type !== 'enrollment') return 1;
+      const timeA = new Date(a.dueDate).getTime();
+      const timeB = new Date(b.dueDate).getTime();
+      if (timeA !== timeB) return timeA - timeB;
+      return (a.description || "").localeCompare(b.description || "");
+    })
   const total = studentCharges.reduce((acc, c) => acc + c.amount, 0)
   const paid = studentCharges.filter(c => c.status === 'paid').reduce((acc, c) => acc + c.amount, 0)
   const pending = studentCharges.filter(c => c.status !== 'paid' && c.status !== 'cancelled' && c.status !== 'bolsa100' && c.status !== 'isento').reduce((acc, c) => acc + c.amount, 0)

@@ -773,7 +773,16 @@ export function FinancialManager({ onRefresh, month, year, scope, poloFilter }: 
                                 <Button size="sm" variant="outline" className="h-9 text-xs font-bold border-emerald-500 text-emerald-600 hover:bg-emerald-50"
                                     onClick={() => {
                                         if (selectedStudent) {
-                                            const studentCharges = charges.filter(c => c.studentId === selectedStudent.id)
+                                            const studentCharges = charges
+                                                .filter(c => c.studentId === selectedStudent.id)
+                                                .sort((a, b) => {
+                                                    if (a.type === 'enrollment' && b.type !== 'enrollment') return -1;
+                                                    if (b.type === 'enrollment' && a.type !== 'enrollment') return 1;
+                                                    const timeA = new Date(a.dueDate).getTime();
+                                                    const timeB = new Date(b.dueDate).getTime();
+                                                    if (timeA !== timeB) return timeA - timeB;
+                                                    return (a.description || "").localeCompare(b.description || "");
+                                                })
                                             printStudentFinancialReportPDF(selectedStudent, studentCharges)
                                         }
                                     }}>
