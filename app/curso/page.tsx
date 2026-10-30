@@ -218,9 +218,9 @@ export default function CursoLandingPage() {
                   <span className="font-semibold text-slate-300">Polos: Salvador &amp; Chapada</span>
                 </div>
                 <div className="h-3 w-px bg-slate-700" />
-                <a href="tel:71987483103" className="flex items-center gap-1.5 hover:text-amber-300 transition-colors">
+                <a href="tel:71987539306" className="flex items-center gap-1.5 hover:text-amber-300 transition-colors">
                   <Phone className="w-3.5 h-3.5 text-amber-400" />
-                  <span>(71) 98748-3103</span>
+                  <span>(71) 98753-9306</span>
                 </a>
               </div>
 
@@ -738,9 +738,9 @@ export default function CursoLandingPage() {
                   <span>Polo Chapada</span>
                 </div>
                 <div className="h-4 w-px bg-slate-600" />
-                <a href="tel:71987483103" className="flex items-center gap-2 text-amber-300 hover:text-amber-200 font-semibold">
+                <a href="tel:71987539306" className="flex items-center gap-2 text-amber-300 hover:text-amber-200 font-semibold">
                   <Phone className="w-4 h-4" />
-                  <span>(71) 98748-3103</span>
+                  <span>(71) 98753-9306</span>
                 </a>
               </div>
               <div className="flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-4 pt-1">
@@ -807,9 +807,9 @@ export default function CursoLandingPage() {
                 <span>Polo Salvador &amp; Polo Chapada</span>
               </div>
               <div className="hidden sm:block h-3 w-px bg-slate-700" />
-              <a href="tel:71987483103" className="flex items-center gap-1.5 text-slate-400 hover:text-amber-300 transition-colors">
+              <a href="tel:71987539306" className="flex items-center gap-1.5 text-slate-400 hover:text-amber-300 transition-colors">
                 <Phone className="w-3.5 h-3.5 text-amber-500/70" />
-                <span>(71) 98748-3103</span>
+                <span>(71) 98753-9306</span>
               </a>
               <div className="hidden sm:block h-3 w-px bg-slate-700" />
               <a href="https://ieteo.vercel.app" target="_blank" rel="noopener noreferrer" className="text-amber-500/70 hover:text-amber-400 transition-colors">

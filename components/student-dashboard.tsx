@@ -298,7 +298,7 @@ export function StudentDashboard({ session, onBack, onLogout }: Props) {
                         <p className="text-[10px] font-bold uppercase tracking-widest mb-2" style={{ color: '#b45309' }}>Suporte Direto</p>
                         <p className="text-xs text-slate-400 mb-4 leading-relaxed">Dúvidas sobre o curso ou notas? Fale conosco.</p>
                         <Button variant="outline" size="sm" className="w-full bg-white/10 text-xs text-white border-white/20 hover:bg-white/20 h-8 gap-2" asChild>
-                            <a href="https://wa.me/5571987483103" target="_blank" rel="noopener noreferrer">
+                            <a href="https://wa.me/5571987539306" target="_blank" rel="noopener noreferrer">
                                 <MessageSquare className="h-3 w-3" /> WhatsApp
                             </a>
                         </Button>

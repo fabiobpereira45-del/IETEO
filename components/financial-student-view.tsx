@@ -108,7 +108,7 @@ export function FinancialStudentView({ studentId }: Props) {
 
         const message = `Olá! Realizei o pagamento das seguintes faturas no IETEO:\n\n${selectedDescriptions}\n\n*Estou enviando o comprovante de pagamento em anexo.*`
         const encoded = encodeURIComponent(message)
-        window.open(`https://wa.me/5521974796365?text=${encoded}`, "_blank")
+        window.open(`https://wa.me/5571987539306?text=${encoded}`, "_blank")
     }
 
     if (loading) {
@@ -335,7 +335,7 @@ export function FinancialStudentView({ studentId }: Props) {
                 </div>
 
                 <Button
-                    onClick={() => window.open(`https://wa.me/5521974796365?text=Olá, gostaria de solicitar um boleto para minha mensalidade.`, "_blank")}
+                    onClick={() => window.open(`https://wa.me/5571987539306?text=Olá, gostaria de solicitar um boleto para minha mensalidade.`, "_blank")}
                     className="w-full h-16 bg-amber-500 hover:bg-amber-600 text-white font-black text-base rounded-2xl shadow-2xl shadow-amber-400/30 hover:translate-y-[-2px] transition-all"
                 >
                     <MessageCircle className="h-6 w-6 mr-3" />

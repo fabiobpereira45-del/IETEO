@@ -78,7 +78,7 @@ export function StudentLogin({ onLogin, onResult, onBack, preloadedAssessmentId 
 
   async function handleForgotPassword(e: React.FormEvent) {
     e.preventDefault()
-    window.open("https://wa.me/5571987483103?text=Olá, esqueci minha senha de estudante e gostaria de recuperá-la.", "_blank")
+    window.open("https://wa.me/5571987539306?text=Olá, esqueci minha senha de estudante e gostaria de recuperá-la.", "_blank")
   }
 
   async function processLogin(isQuery: boolean) {
@@ -251,7 +251,7 @@ export function StudentLogin({ onLogin, onResult, onBack, preloadedAssessmentId 
                 A recuperação de senha para alunos matriculados é feita exclusivamente pela nossa Secretaria via WhatsApp, pois utilizamos identificadores de sistema.
               </div>
 
-              <a href="https://wa.me/5571987483103?text=Olá, esqueci minha senha de estudante e gostaria de recuperá-la." target="_blank" rel="noopener noreferrer" className="flex items-center justify-center gap-2 bg-green-600 hover:bg-green-700 text-white font-semibold h-12 rounded-lg transition-colors shadow-sm">
+              <a href="https://wa.me/5571987539306?text=Olá, esqueci minha senha de estudante e gostaria de recuperá-la." target="_blank" rel="noopener noreferrer" className="flex items-center justify-center gap-2 bg-green-600 hover:bg-green-700 text-white font-semibold h-12 rounded-lg transition-colors shadow-sm">
                 <CheckCircle2 className="h-5 w-5" /> Falar com a Secretaria
               </a>
 

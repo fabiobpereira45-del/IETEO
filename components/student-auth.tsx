@@ -89,7 +89,7 @@ export function StudentAuth({ onSuccess }: Props) {
                         A recuperação de senha de estudantes é feita exclusivamente através da nossa Secretaria Acadêmica via WhatsApp.
                     </div>
 
-                    <a href="https://wa.me/5571987483103" target="_blank" rel="noopener noreferrer" className="flex items-center justify-center gap-2 bg-green-600 hover:bg-green-700 text-white font-semibold h-12 rounded-lg transition-colors shadow-sm">
+                    <a href="https://wa.me/5571987539306" target="_blank" rel="noopener noreferrer" className="flex items-center justify-center gap-2 bg-green-600 hover:bg-green-700 text-white font-semibold h-12 rounded-lg transition-colors shadow-sm">
                         <MessageSquare className="h-5 w-5" /> Falar com a Secretaria
                     </a>
 

@@ -221,7 +221,7 @@ export function EnrollmentForm({ onClose, onSuccess }: EnrollmentFormProps) {
     function handleWhatsAppConfirm() {
         const message = `Olá! Acabei de realizar minha matrícula no IETEO.\n\n*Dados:* \nNome: ${form.name}\nCPF: ${form.cpf}\nMatrícula: ${enrollmentDetails?.enrollmentNumber}\n\n*Estou enviando o comprovante de pagamento em anexo.*`
         const encoded = encodeURIComponent(message)
-        window.open(`https://wa.me/5571987483103?text=${encoded}`, "_blank") // Updated to final contact
+        window.open(`https://wa.me/5571987539306?text=${encoded}`, "_blank") // Updated to final contact
     }
 
     async function handleCardPay() {
