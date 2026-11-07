@@ -1770,7 +1770,14 @@ export async function updateQuestion(id: string, data: Partial<Omit<Question, "i
 }
 export async function deleteQuestion(id: string): Promise<void> {
   const supabase = createClient()
-  await supabase.from('questions').delete().eq('id', id)
+  const { error } = await supabase.from('questions').delete().eq('id', id)
+  if (error) throw new Error(`Erro ao excluir questão: ${error.message}`)
+}
+export async function deleteQuestionsBatch(ids: string[]): Promise<void> {
+  if (!ids || ids.length === 0) return
+  const supabase = createClient()
+  const { error } = await supabase.from('questions').delete().in('id', ids)
+  if (error) throw new Error(`Erro ao excluir questões em lote: ${error.message}`)
 }
 
 export async function getAssessments(poloId?: string): Promise<Assessment[]> {

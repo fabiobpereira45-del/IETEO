@@ -23,8 +23,9 @@ import { VisuallyHidden } from "@radix-ui/react-visually-hidden"
 import {
   type Discipline, type Question, type QuestionType, type Choice, type MatchingPair,
   getDisciplines, addDiscipline, updateDiscipline, deleteDiscipline,
-  getQuestionsByDiscipline, addQuestion, addQuestionsBatch, updateQuestion, deleteQuestion, uid, getDisciplineQuestionCounts,
+  getQuestionsByDiscipline, addQuestion, addQuestionsBatch, updateQuestion, deleteQuestion, deleteQuestionsBatch, uid, getDisciplineQuestionCounts,
 } from "@/lib/store"
+import { toast } from "sonner"
 import { printDisciplineQuestionsPDF } from "@/lib/pdf"
 import { AIQuestionGenerator } from "./ai-question-generator"
 
@@ -480,7 +481,7 @@ function BulkImportModal({
           addedCount++
         }
       }
-      
+
       if (questionsToInsert.length > 0) {
         await addQuestionsBatch(questionsToInsert)
       }
@@ -547,7 +548,7 @@ export function QuestionBank({ isMaster, canDeleteQuestions }: { isMaster?: bool
 
   const [aiModal, setAiModal] = useState(false)
   const [importModal, setImportModal] = useState(false)
-  
+
   const [deleteBatchConfirm, setDeleteBatchConfirm] = useState(false)
   const [isDeletingBatch, setIsDeletingBatch] = useState(false)
 
@@ -601,26 +602,37 @@ export function QuestionBank({ isMaster, canDeleteQuestions }: { isMaster?: bool
     }
   }
 
+  const allowDelete = isMaster || canDeleteQuestions !== false
+
   async function handleDeleteQ(id: string) {
-    await deleteQuestion(id)
-    if (selectedDiscipline) {
-      reload(selectedDiscipline.id)
+    try {
+      await deleteQuestion(id)
+      toast.success("Questão excluída com sucesso!")
+      if (selectedDiscipline) {
+        reload(selectedDiscipline.id)
+      }
+    } catch (err: any) {
+      toast.error(`Erro ao excluir questão: ${err.message}`)
+    } finally {
+      setDeleteQId(null)
     }
-    setDeleteQId(null)
   }
 
   async function handleDeleteBatch() {
+    if (selectedQuestions.size === 0) return
     setIsDeletingBatch(true)
+    const count = selectedQuestions.size
     try {
-      for (const id of selectedQuestions) {
-        await deleteQuestion(id)
-      }
+      const idsToDelete = Array.from(selectedQuestions)
+      await deleteQuestionsBatch(idsToDelete)
+      toast.success(`${count} ${count === 1 ? 'questão excluída' : 'questões excluídas'} com sucesso!`)
+      setSelectedQuestions(new Set())
+      setDeleteBatchConfirm(false)
       if (selectedDiscipline) {
         await reload(selectedDiscipline.id)
       }
-      setDeleteBatchConfirm(false)
     } catch (err: any) {
-      alert(`Erro ao excluir questões: ${err.message}`)
+      toast.error(`Erro ao excluir questões: ${err.message}`)
     } finally {
       setIsDeletingBatch(false)
     }
@@ -687,26 +699,26 @@ export function QuestionBank({ isMaster, canDeleteQuestions }: { isMaster?: bool
                     <p className={`text-[10px] uppercase font-bold tracking-wider ${active ? "text-white/70" : "text-muted-foreground"}`}>{count === undefined ? "Carregando" : count} questão{count !== 1 ? "ões" : ""}</p>
                   </div>
                   {active && <ChevronRight className="h-4 w-4 flex-shrink-0 text-white" />}
-                   <div className={`flex-shrink-0 flex gap-0.5 transition-opacity ${active || isMaster ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}>
-                     <button
-                       onClick={(e) => { e.stopPropagation(); setEditingDisc(d); setDiscModal(true) }}
-                       className={`p-1 rounded-lg transition-colors ${active ? "hover:bg-white/20 text-white" : "hover:bg-primary/10 text-muted-foreground hover:text-primary"}`}
-                       aria-label="Editar disciplina"
-                       title="Editar disciplina"
-                     >
-                       <Pencil className="h-3.5 w-3.5" />
-                     </button>
-                     {isMaster && (
-                       <button
-                         onClick={(e) => { e.stopPropagation(); setDeleteDiscId(d.id) }}
-                         className={`p-1 rounded-lg transition-colors ${active ? "hover:bg-red-500/20 text-red-400 hover:bg-red-500/30" : "hover:bg-destructive/10 text-destructive hover:text-destructive"}`}
-                         aria-label="Excluir disciplina"
-                         title="Excluir disciplina (acesso de master)"
-                       >
-                         <Trash2 className="h-3.5 w-3.5" />
-                       </button>
-                     )}
-                   </div>
+                  <div className={`flex-shrink-0 flex gap-0.5 transition-opacity ${active || isMaster ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}>
+                    <button
+                      onClick={(e) => { e.stopPropagation(); setEditingDisc(d); setDiscModal(true) }}
+                      className={`p-1 rounded-lg transition-colors ${active ? "hover:bg-white/20 text-white" : "hover:bg-primary/10 text-muted-foreground hover:text-primary"}`}
+                      aria-label="Editar disciplina"
+                      title="Editar disciplina"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                    {isMaster && (
+                      <button
+                        onClick={(e) => { e.stopPropagation(); setDeleteDiscId(d.id) }}
+                        className={`p-1 rounded-lg transition-colors ${active ? "hover:bg-red-500/20 text-red-400 hover:bg-red-500/30" : "hover:bg-destructive/10 text-destructive hover:text-destructive"}`}
+                        aria-label="Excluir disciplina"
+                        title="Excluir disciplina (acesso de master)"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               )
             })
@@ -727,14 +739,30 @@ export function QuestionBank({ isMaster, canDeleteQuestions }: { isMaster?: bool
           </div>
           {selectedDiscipline && (
             <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
-              {selectedQuestions.size > 0 && canDeleteQuestions && (
-                <Button
-                  size="sm"
-                  variant="destructive"
-                  onClick={() => setDeleteBatchConfirm(true)}
-                >
-                  <Trash2 className="h-4 w-4 mr-1.5" /> Excluir ({selectedQuestions.size})
-                </Button>
+              {allowDelete && (
+                selectedQuestions.size > 0 ? (
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    className="font-bold shadow-sm animate-in fade-in zoom-in-95"
+                    onClick={() => setDeleteBatchConfirm(true)}
+                  >
+                    <Trash2 className="h-4 w-4 mr-1.5" /> Excluir ({selectedQuestions.size})
+                  </Button>
+                ) : questions.length > 0 ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive font-medium"
+                    onClick={() => {
+                      setSelectedQuestions(new Set(questions.map(q => q.id)))
+                      setDeleteBatchConfirm(true)
+                    }}
+                    title="Excluir todas as questões desta disciplina"
+                  >
+                    <Trash2 className="h-4 w-4 mr-1.5" /> Excluir em Lote
+                  </Button>
+                ) : null
               )}
               <Button
                 size="sm"
@@ -798,15 +826,60 @@ export function QuestionBank({ isMaster, canDeleteQuestions }: { isMaster?: bool
             </div>
           ) : (
             <>
-              <div className="flex items-center gap-3 px-1 mb-1">
-                <Checkbox
-                  checked={questions.length > 0 && selectedQuestions.size === questions.length}
-                  onCheckedChange={toggleSelectAll}
-                  id="select-all"
-                />
-                <label htmlFor="select-all" className="text-sm font-medium text-muted-foreground cursor-pointer select-none">
-                  Selecionar todas ({questions.length})
-                </label>
+              <div className="flex items-center justify-between bg-muted/40 border border-border/80 rounded-lg px-3 py-2 mb-1">
+                <div className="flex items-center gap-3">
+                  <Checkbox
+                    checked={questions.length > 0 && selectedQuestions.size === questions.length}
+                    onCheckedChange={toggleSelectAll}
+                    id="select-all"
+                  />
+                  <label htmlFor="select-all" className="text-sm font-medium text-foreground cursor-pointer select-none flex items-center gap-2">
+                    <span>Selecionar todas ({questions.length})</span>
+                    {selectedQuestions.size > 0 && (
+                      <span className="text-xs bg-primary/10 text-primary border border-primary/20 px-2 py-0.5 rounded-full font-semibold">
+                        {selectedQuestions.size} selecionada{selectedQuestions.size !== 1 ? "s" : ""}
+                      </span>
+                    )}
+                  </label>
+                </div>
+                {allowDelete && (
+                  <div className="flex items-center gap-2">
+                    {selectedQuestions.size > 0 ? (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-8 text-xs text-muted-foreground hover:text-foreground"
+                          onClick={() => setSelectedQuestions(new Set())}
+                        >
+                          Limpar seleção
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="destructive"
+                          className="h-8 text-xs font-bold shadow-sm"
+                          onClick={() => setDeleteBatchConfirm(true)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5 mr-1" />
+                          Excluir Selecionadas ({selectedQuestions.size})
+                        </Button>
+                      </>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-8 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        onClick={() => {
+                          setSelectedQuestions(new Set(questions.map(q => q.id)))
+                          setDeleteBatchConfirm(true)
+                        }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5 mr-1" />
+                        Excluir Todas
+                      </Button>
+                    )}
+                  </div>
+                )}
               </div>
               {questions.map((q, i) => (
                 <div
@@ -823,63 +896,63 @@ export function QuestionBank({ isMaster, canDeleteQuestions }: { isMaster?: bool
                     {i + 1}
                   </div>
                   <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 mb-1">
-                    <span className={`inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full font-medium ${q.type === "multiple-choice" ? "bg-blue-100 text-blue-700" :
-                      q.type === "true-false" ? "bg-amber-100 text-amber-700" :
-                        "bg-purple-100 text-purple-700"
-                      }`}>
-                      {TYPE_ICONS[q.type]}
-                      {TYPE_LABELS[q.type]}
-                    </span>
-                    <span className="text-xs text-muted-foreground">{q.points} pt{q.points !== 1 ? "s" : ""}</span>
-                  </div>
-                  <p className="text-sm text-foreground leading-relaxed">{q.text}</p>
-                  {q.type === "multiple-choice" && (
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {q.choices.map((c) => (
-                        <span
-                          key={c.id}
-                          className={`text-xs px-2 py-0.5 rounded ${c.id === q.correctAnswer
-                            ? "bg-green-100 text-green-700 font-semibold"
-                            : "bg-muted text-muted-foreground"
-                            }`}
-                        >
-                          {c.id === q.correctAnswer && <Check className="inline h-3 w-3 mr-0.5" />}
-                          {c.text}
-                        </span>
-                      ))}
+                    <div className="flex items-center gap-2 mb-1">
+                      <span className={`inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full font-medium ${q.type === "multiple-choice" ? "bg-blue-100 text-blue-700" :
+                        q.type === "true-false" ? "bg-amber-100 text-amber-700" :
+                          "bg-purple-100 text-purple-700"
+                        }`}>
+                        {TYPE_ICONS[q.type]}
+                        {TYPE_LABELS[q.type]}
+                      </span>
+                      <span className="text-xs text-muted-foreground">{q.points} pt{q.points !== 1 ? "s" : ""}</span>
                     </div>
-                  )}
-                  {q.type === "true-false" && (
-                    <span className="mt-1 inline-block text-xs px-2 py-0.5 rounded bg-green-100 text-green-700 font-semibold">
-                      Gabarito: {q.correctAnswer === "true" ? "Verdadeiro" : "Falso"}
-                    </span>
-                  )}
-                </div>
-                <div className="flex-shrink-0 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="h-8 w-8 p-0"
-                    onClick={() => { setEditingQ(q); setQModal(true) }}
-                    aria-label="Editar questão"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                  </Button>
-                  {canDeleteQuestions && (
+                    <p className="text-sm text-foreground leading-relaxed">{q.text}</p>
+                    {q.type === "multiple-choice" && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {q.choices.map((c) => (
+                          <span
+                            key={c.id}
+                            className={`text-xs px-2 py-0.5 rounded ${c.id === q.correctAnswer
+                              ? "bg-green-100 text-green-700 font-semibold"
+                              : "bg-muted text-muted-foreground"
+                              }`}
+                          >
+                            {c.id === q.correctAnswer && <Check className="inline h-3 w-3 mr-0.5" />}
+                            {c.text}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {q.type === "true-false" && (
+                      <span className="mt-1 inline-block text-xs px-2 py-0.5 rounded bg-green-100 text-green-700 font-semibold">
+                        Gabarito: {q.correctAnswer === "true" ? "Verdadeiro" : "Falso"}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex-shrink-0 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                     <Button
                       size="sm"
                       variant="ghost"
-                      className="h-8 w-8 p-0 text-destructive hover:text-destructive hover:bg-destructive/10"
-                      onClick={() => setDeleteQId(q.id)}
-                      aria-label="Excluir questão"
+                      className="h-8 w-8 p-0"
+                      onClick={() => { setEditingQ(q); setQModal(true) }}
+                      aria-label="Editar questão"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
+                      <Pencil className="h-3.5 w-3.5" />
                     </Button>
-                  )}
+                    {allowDelete && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-8 w-8 p-0 text-destructive hover:text-destructive hover:bg-destructive/10"
+                        onClick={() => setDeleteQId(q.id)}
+                        aria-label="Excluir questão"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))}
             </>
           )}
         </div>
@@ -987,19 +1060,27 @@ export function QuestionBank({ isMaster, canDeleteQuestions }: { isMaster?: bool
       <AlertDialog open={deleteBatchConfirm} onOpenChange={setDeleteBatchConfirm}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Excluir {selectedQuestions.size} {selectedQuestions.size === 1 ? "questão" : "questões"}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Tem certeza que deseja excluir as questões selecionadas? Esta ação não pode ser desfeita.
+            <AlertDialogTitle className="text-destructive flex items-center gap-2">
+              <Trash2 className="h-5 w-5" />
+              Excluir {selectedQuestions.size} {selectedQuestions.size === 1 ? "questão" : "questões"} em lote?
+            </AlertDialogTitle>
+            <AlertDialogDescription className="space-y-2 text-sm text-muted-foreground">
+              <p>
+                Você está prestes a excluir permanentemente <strong>{selectedQuestions.size}</strong> {selectedQuestions.size === 1 ? "questão selecionada" : "questões selecionadas"} da disciplina <strong>{selectedDiscipline?.name}</strong>.
+              </p>
+              <p className="text-xs text-destructive font-semibold">
+                ⚠️ Esta ação não pode ser desfeita.
+              </p>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={isDeletingBatch}>Cancelar</AlertDialogCancel>
             <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90 font-bold"
               onClick={handleDeleteBatch}
               disabled={isDeletingBatch}
             >
-              {isDeletingBatch ? "Excluindo..." : "Excluir"}
+              {isDeletingBatch ? "Excluindo..." : `Sim, Excluir (${selectedQuestions.size})`}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
