@@ -30,6 +30,20 @@ export function FinancialStudentView({ studentId }: Props) {
         setMounted(true)
     }, [])
 
+    // Prevent background scrolling on mobile/desktop when payment modal is open
+    useEffect(() => {
+        if (!mounted) return
+        if (showPayModal) {
+            const originalOverflow = document.body.style.overflow
+            const originalPosition = document.body.style.position
+            document.body.style.overflow = "hidden"
+            return () => {
+                document.body.style.overflow = originalOverflow
+                document.body.style.position = originalPosition
+            }
+        }
+    }, [showPayModal, mounted])
+
     // Bulk Selection State
     const [selectedChargeIds, setSelectedChargeIds] = useState<string[]>([])
 
@@ -641,11 +655,14 @@ export function FinancialStudentView({ studentId }: Props) {
             {/* ── Payment Modal rendered directly in document.body via Portal ── */}
             {showPayModal && mounted && typeof document !== "undefined" && createPortal(
                 <div
-                    className="fixed inset-0 bg-black/80 backdrop-blur-md z-[9999] flex items-center justify-center p-3 sm:p-4"
+                    className="fixed inset-0 w-full h-[100dvh] bg-black/80 backdrop-blur-md z-[99999] flex items-center justify-center p-3 sm:p-4 overscroll-none touch-none"
                     onClick={(e) => { if (e.target === e.currentTarget) closeModal() }}
                 >
                     {/* Centered Modal on mobile and desktop without layout-breaking transforms */}
-                    <div className="bg-background w-full max-w-md rounded-3xl shadow-2xl flex flex-col max-h-[90dvh] overflow-hidden border border-border/50">
+                    <div
+                        className="bg-background w-full max-w-md rounded-3xl shadow-2xl flex flex-col max-h-[85dvh] overflow-hidden border border-border/50 touch-auto"
+                        onClick={(e) => e.stopPropagation()}
+                    >
 
                         {/* ── Modal header ── */}
                         <div className="flex items-center justify-between px-5 pt-5 pb-3 flex-shrink-0">
