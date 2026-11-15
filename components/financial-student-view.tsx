@@ -32,14 +32,12 @@ export function FinancialStudentView({ studentId }: Props) {
 
     // Prevent background scrolling on mobile/desktop when payment modal is open
     useEffect(() => {
-        if (!mounted) return
+        if (!mounted || typeof document === "undefined") return
         if (showPayModal) {
             const originalOverflow = document.body.style.overflow
-            const originalPosition = document.body.style.position
             document.body.style.overflow = "hidden"
             return () => {
                 document.body.style.overflow = originalOverflow
-                document.body.style.position = originalPosition
             }
         }
     }, [showPayModal, mounted])
@@ -73,18 +71,24 @@ export function FinancialStudentView({ studentId }: Props) {
 
     const load = useCallback(async (silent = false) => {
         if (!silent) setLoading(true)
-        const supabase = createClient()
-        const [allCharges, finSettings, studentRes] = await Promise.all([
-            getFinancialCharges(),
-            getFinancialSettings(),
-            supabase.from("students").select("status").eq("id", studentId).maybeSingle()
-        ])
-        setCharges(allCharges.filter(c => c.studentId === studentId))
-        setSettings(finSettings)
-        if (studentRes.data?.status) {
-            setStudentStatus(studentRes.data.status)
+        try {
+            const supabase = createClient()
+            const [allCharges, finSettings, studentRes] = await Promise.all([
+                getFinancialCharges(studentId),
+                getFinancialSettings(),
+                supabase.from("students").select("status").eq("id", studentId).maybeSingle()
+            ])
+            const list = Array.isArray(allCharges) ? allCharges : []
+            setCharges(list.filter(c => c && c.studentId === studentId))
+            setSettings(finSettings || null)
+            if (studentRes?.data?.status) {
+                setStudentStatus(studentRes.data.status)
+            }
+        } catch (err) {
+            console.error("Erro ao carregar faturas do aluno:", err)
+        } finally {
+            if (!silent) setLoading(false)
         }
-        if (!silent) setLoading(false)
     }, [studentId])
 
     useEffect(() => { load() }, [load])
@@ -238,18 +242,18 @@ export function FinancialStudentView({ studentId }: Props) {
         return <div className="flex justify-center p-8"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
     }
 
-    const sortedCharges = [...charges].sort((a, b) => {
-        if (a.type === 'enrollment' && b.type !== 'enrollment') return -1;
-        if (b.type === 'enrollment' && a.type !== 'enrollment') return 1;
-        const timeA = new Date(a.dueDate).getTime();
-        const timeB = new Date(b.dueDate).getTime();
+    const sortedCharges = [...(charges || [])].sort((a, b) => {
+        if (a?.type === 'enrollment' && b?.type !== 'enrollment') return -1;
+        if (b?.type === 'enrollment' && a?.type !== 'enrollment') return 1;
+        const timeA = a?.dueDate ? new Date(a.dueDate).getTime() : 0;
+        const timeB = b?.dueDate ? new Date(b.dueDate).getTime() : 0;
         if (timeA !== timeB) return timeA - timeB;
-        return (a.description || "").localeCompare(b.description || "");
+        return (a?.description || "").localeCompare(b?.description || "");
     })
-    const hasPendingOrLate = sortedCharges.some(c => c.status === 'pending' || c.status === 'late')
-    const pendingCharges = sortedCharges.filter(c => c.status === 'pending' || c.status === 'late')
+    const hasPendingOrLate = sortedCharges.some(c => c && (c.status === 'pending' || c.status === 'late'))
+    const pendingCharges = sortedCharges.filter(c => c && (c.status === 'pending' || c.status === 'late'))
 
-    const selectedCharges = sortedCharges.filter(c => selectedChargeIds.includes(c.id))
+    const selectedCharges = sortedCharges.filter(c => c && selectedChargeIds.includes(c.id))
     const {
         totalAmount: totalSelectedAmount,
         hasDiscount,
@@ -653,7 +657,7 @@ export function FinancialStudentView({ studentId }: Props) {
         <div className="flex flex-col gap-6">
 
             {/* ── Payment Modal rendered directly in document.body via Portal ── */}
-            {showPayModal && mounted && typeof document !== "undefined" && createPortal(
+            {showPayModal && mounted && typeof document !== "undefined" && document.body && createPortal(
                 <div
                     className="fixed inset-0 w-full h-[100dvh] bg-black/80 backdrop-blur-md z-[99999] flex items-center justify-center p-3 sm:p-4 overscroll-none touch-none"
                     onClick={(e) => { if (e.target === e.currentTarget) closeModal() }}

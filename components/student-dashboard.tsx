@@ -31,7 +31,7 @@ const LoadingFallback = () => (
 )
 
 const StudentBooksView = dynamic(() => import("@/components/student/student-books-view").then(m => m.StudentBooksView), { loading: LoadingFallback })
-const FinancialStudentView = dynamic(() => import("@/components/financial-student-view").then(m => m.FinancialStudentView), { loading: LoadingFallback })
+const FinancialStudentView = dynamic(() => import("@/components/financial-student-view").then(m => m.FinancialStudentView), { loading: LoadingFallback, ssr: false })
 const StudentChatView = dynamic(() => import("@/components/student-chat-view").then(m => m.StudentChatView), { loading: LoadingFallback })
 const StudentGradesView = dynamic(() => import("@/components/student-grades-view").then(m => m.StudentGradesView), { loading: LoadingFallback })
 const StudentAssessmentView = dynamic(() => import("@/components/student-assessment-view").then(m => m.StudentAssessmentView), { loading: LoadingFallback })
