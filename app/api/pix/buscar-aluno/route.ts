@@ -20,7 +20,7 @@ export async function POST(req: Request) {
         // Search by CPF (digits only) OR enrollment_number
         const { data: student, error } = await supabase
             .from("students")
-            .select("id, name, cpf, enrollment_number, status, polo_id")
+            .select("id, name, cpf, enrollment_number, status, polo_id, created_at, phone, email")
             .or(`cpf.eq.${clean},enrollment_number.eq.${raw},enrollment_number.eq.${clean}`)
             .maybeSingle()
 
@@ -28,7 +28,7 @@ export async function POST(req: Request) {
             return NextResponse.json({ error: "Aluno não encontrado. Verifique o CPF ou número de matrícula." }, { status: 404 })
         }
 
-        // Fetch pending/late charges for this student
+        // Fetch pending/late charges for this student (disabled/'cancelled' past charges are excluded)
         const { data: charges } = await supabase
             .from("financial_charges")
             .select("id, type, description, amount, due_date, status, pix_qrcode, pix_copy_paste, asaas_payment_id")
@@ -42,6 +42,9 @@ export async function POST(req: Request) {
                 name: student.name,
                 enrollmentNumber: student.enrollment_number,
                 status: student.status,
+                createdAt: student.created_at,
+                phone: student.phone || null,
+                email: student.email || null,
             },
             charges: (charges || []).map((c: any) => ({
                 id: c.id,

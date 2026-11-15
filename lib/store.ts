@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/client"
 // CACHE-BUSTER: v1.2.2-cloud - 2026-03-13 19:26
 import { triggerN8nWebhook } from "@/lib/n8n"
+import { syncStudentTuitionWithClient } from "@/lib/student-tuition-server"
 export { triggerN8nWebhook }
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -284,7 +285,85 @@ export function clearProfessorSession(): void {
   }
 }
 
+export async function validateCurrentAdminAccess(knownUser?: any): Promise<{
+  valid: boolean
+  session: ProfessorSession | null
+  user: any | null
+}> {
+  const session = getProfessorSession()
+  if (!session) {
+    return { valid: false, session: null, user: null }
+  }
+
+  try {
+    const supabase = createClient()
+    let user: any = null
+
+    if (knownUser !== undefined) {
+      user = knownUser
+    } else {
+      const { data, error } = await supabase.auth.getUser()
+      if (error) {
+        const { data: sessData } = await supabase.auth.getSession()
+        user = sessData.session?.user ?? null
+      } else {
+        user = data.user
+      }
+    }
+
+    // The Master credential is hardcoded and never signs into Supabase Auth,
+    // so a null user is acceptable only for that specific case.
+    // Any non-master professor session MUST have an authenticated Supabase user.
+    if (!user && session.professorId !== "master") {
+      clearProfessorSession()
+      return { valid: false, session: null, user: null }
+    }
+
+    if (user) {
+      if (user.user_metadata?.type === "student") {
+        clearProfessorSession()
+        return { valid: false, session: null, user }
+      }
+
+      const dbProf = user.email ? await getProfessorByEmail(user.email) : null
+      if (!dbProf) {
+        const { data: studentRow } = await supabase
+          .from("students")
+          .select("id")
+          .eq("auth_user_id", user.id)
+          .maybeSingle()
+
+        if (studentRow) {
+          clearProfessorSession()
+          return { valid: false, session: null, user }
+        }
+      }
+
+      const metaType = user.user_metadata?.type
+      const fallbackRole =
+        metaType === "master" || metaType === "professor" || metaType === "secretary"
+          ? metaType
+          : undefined
+      const effectiveRole = dbProf?.role || user.user_metadata?.role || fallbackRole
+      if (
+        session.professorId !== "master" &&
+        effectiveRole !== "master" &&
+        effectiveRole !== "professor" &&
+        effectiveRole !== "secretary"
+      ) {
+        clearProfessorSession()
+        return { valid: false, session: null, user }
+      }
+    }
+
+    return { valid: true, session, user: user || null }
+  } catch {
+    return { valid: false, session: null, user: null }
+  }
+}
+
 export async function registerStudentAuth(name: string, cpf: string, password: string) {
+  clearProfessorSession()
   const supabase = createClient()
   const cleanCpf = cpf.replace(/\D/g, '')
   const email = `${cleanCpf}@student.ieteo.com`
@@ -337,6 +416,7 @@ export async function registerStudentByAdmin(data: any): Promise<void> {
 }
 
 export async function loginStudentAuth(identifier: string, password: string) {
+  clearProfessorSession()
   const supabase = createClient()
   let targetEmail = ''
 
@@ -3232,194 +3312,7 @@ export async function getProfessorAccount(id: string): Promise<ProfessorAccount 
 }
 export async function syncStudentTuitionByDisciplines(studentId: string): Promise<void> {
   const supabase = createClient()
-
-  // 1. Get Student and their Class
-  const { data: student } = await supabase.from('students').select('class_id, created_at, modality, polo_id').eq('id', studentId).single()
-  if (!student) return
-
-  // Determine modality: if student has modality, or get class modality
-  let studentModality: string = student.modality || 'presencial'
-  if (student.class_id) {
-    const { data: cls } = await supabase
-      .from('classes')
-      .select('id, modality')
-      .eq('id', student.class_id)
-      .maybeSingle()
-    if (cls?.modality) {
-      studentModality = cls.modality
-    }
-  }
-
-  // 2. Grade curricular: cada turma tem sua própria sequência de disciplinas/meses
-  // (class_curriculum). Turmas que ainda não têm grade própria cadastrada caem no
-  // fallback da grade global por modalidade, para não quebrar cobranças já existentes.
-  let disciplines: Discipline[] = []
-  if (student.class_id) {
-    const curriculumItems = await getClassCurriculum(student.class_id)
-    if (curriculumItems.length > 0) {
-      const { data: allDisciplineRows } = await supabase.from('disciplines').select('*')
-      const disciplineById = new Map<string, Discipline>((allDisciplineRows || []).map((d: any) => [d.id, mapDiscipline(d)]))
-      disciplines = curriculumItems
-        .map(item => {
-          const disc = disciplineById.get(item.disciplineId)
-          if (!disc) return null
-          return {
-            ...disc,
-            applicationMonth: item.applicationMonth ?? disc.applicationMonth,
-            applicationYear: item.applicationYear ?? disc.applicationYear,
-            isConcluded: item.isConcluded ?? disc.isConcluded,
-          } as Discipline
-        })
-        .filter((d): d is Discipline => !!d)
-    }
-  }
-
-  if (disciplines.length === 0) {
-    disciplines = await resolveGlobalGradeDisciplines(studentModality, student.polo_id)
-  }
-
-  if (disciplines.length === 0) return
-
-  const monthMap: Record<string, number> = {
-    'Jan': 1, 'Fev': 2, 'Mar': 3, 'Abr': 4, 'Mai': 5, 'Jun': 6,
-    'Jul': 7, 'Ago': 8, 'Set': 9, 'Out': 10, 'Nov': 11, 'Dez': 12
-  }
-
-  // 3. Get Settings
-  const settings = await getFinancialSettings()
-  if (!settings) return
-
-  // Every polo shares the same base fee. Polo-specific reductions (e.g. Salvador's discount)
-  // are applied afterwards via the financial manager's bulk discount tool, not hardcoded here.
-  const activeEnrollmentFee = settings.enrollmentFee
-  const activeMonthlyFee = settings.monthlyFee
-
-  const charges: any[] = []
-
-  // 4. Add Enrollment Fee (Taxa de Matrícula) - ALWAYS FIRST
-  const enrollmentDate = new Date(student.created_at || Date.now())
-  enrollmentDate.setHours(0, 0, 0, 0)
-
-  charges.push({
-    student_id: studentId,
-    type: 'enrollment',
-    description: studentModality === 'online' ? 'Taxa de Matrícula (Online)' : 'Taxa de Matrícula',
-    amount: activeEnrollmentFee,
-    due_date: enrollmentDate.toISOString().split('T')[0],
-    status: 'pending',
-    created_at: new Date().toISOString()
-  })
-
-  // 5. Add Discipline-based Monthly Fees (Exactly 18)
-  disciplines.forEach((disp: any) => {
-    let year = parseInt(disp.applicationYear || "2026")
-    let monthNum = 1
-
-    if (disp.applicationMonth) {
-      if (monthMap[disp.applicationMonth]) {
-        monthNum = monthMap[disp.applicationMonth]
-      } else {
-        monthNum = parseInt(disp.applicationMonth) || 1
-      }
-    }
-
-    const dueDate = new Date(year, monthNum - 1, 10)
-
-    charges.push({
-      student_id: studentId,
-      type: 'monthly',
-      description: `Mensalidade: ${disp.name}`,
-      discipline_id: disp.id,
-      amount: activeMonthlyFee,
-      due_date: dueDate.toISOString().split('T')[0],
-      status: 'pending',
-      created_at: new Date().toISOString()
-    })
-  })
-
-  // 6. Reconcile charges preserving paid, bolsa100, bolsa50, and isento
-  const { data: existing } = await supabase.from('financial_charges')
-    .select('*')
-    .eq('student_id', studentId)
-    .neq('type', 'expense')
-
-  const preservedStatuses = ['paid', 'bolsa100', 'bolsa50', 'isento']
-  // Disciplines renamed between grades (e.g. EAD grade vs presencial grade) that refer to the same course.
-  const DESCRIPTION_SYNONYMS: Record<string, string> = {
-    'evangelismo e missoes': 'evangelismo e missiologia',
-  }
-  const norm = (s: string) => {
-    const base = (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim()
-    return DESCRIPTION_SYNONYMS[base] || base
-  }
-
-  const finalCharges: any[] = []
-  const handledExistingIds = new Set<string>()
-  const toDeleteIds = new Set<string>()
-
-  for (const nc of charges) {
-    const matches = (existing || []).filter((ex: any) => {
-      if (handledExistingIds.has(ex.id)) return false
-      if (nc.type === 'enrollment' && ex.type === 'enrollment') return true
-      if (nc.type === 'monthly' && ex.type === 'monthly') {
-        if (ex.discipline_id && ex.discipline_id === nc.discipline_id) return true
-        if (norm(ex.description) === norm(nc.description)) return true
-      }
-      return false
-    })
-
-    if (matches.length > 0) {
-      const paidMatch = matches.find((m: any) => m.status === 'paid')
-      const bolsaMatch = matches.find((m: any) => m.status === 'bolsa100' || m.status === 'bolsa50' || m.status === 'isento')
-      const chosen = paidMatch || bolsaMatch || matches[0]
-
-      handledExistingIds.add(chosen.id)
-
-      if (preservedStatuses.includes(chosen.status)) {
-        // Keep existing paid/bolsa, update due_date and discipline_id so sorting aligns with grade
-        await supabase.from('financial_charges').update({
-          due_date: nc.due_date,
-          discipline_id: nc.discipline_id,
-          description: nc.description
-        }).eq('id', chosen.id)
-      } else {
-        // Update pending charge to canonical due_date, discipline_id and description
-        await supabase.from('financial_charges').update({
-          due_date: nc.due_date,
-          amount: nc.amount,
-          discipline_id: nc.discipline_id,
-          description: nc.description
-        }).eq('id', chosen.id)
-      }
-
-      // Mark the other duplicate matches to be deleted (if not paid)
-      matches.forEach((m: any) => {
-        if (m.id !== chosen.id && m.status !== 'paid') {
-          toDeleteIds.add(m.id)
-        }
-      })
-    } else {
-      finalCharges.push(nc)
-    }
-  }
-
-  // Delete leftover unhandled charges that are NOT preserved (duplicate EAD or rogue charges)
-  (existing || []).forEach((ex: any) => {
-    if (!handledExistingIds.has(ex.id) && ex.status !== 'paid') {
-      toDeleteIds.add(ex.id)
-    }
-  })
-
-  if (toDeleteIds.size > 0) {
-    const deleteIds = Array.from(toDeleteIds)
-    await supabase.from('financial_charges').delete().in('id', deleteIds)
-  }
-
-  // Insert any missing canonical charges
-  if (finalCharges.length > 0) {
-    const { error } = await supabase.from('financial_charges').insert(finalCharges)
-    if (error) throw new Error(error.message)
-  }
+  await syncStudentTuitionWithClient(supabase, studentId)
 }
 
 export async function settleFinancialCharge(id: string, data: {

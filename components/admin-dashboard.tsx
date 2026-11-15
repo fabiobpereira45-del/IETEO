@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, useMemo, useCallback } from "react"
+import { useEffect, useState, useMemo, useCallback, useRef } from "react"
 import {
   Users, FileText, BookOpen, Settings, BarChart3, Download, LogOut,
   Plus, Pencil, Trash2, Eye, EyeOff, Trophy, CheckCircle2, Link2, FileCheck,
@@ -23,7 +23,7 @@ import {
   getSubmissions, deleteSubmission, updateSubmissionScore,
   getQuestions, getDisciplines, clearProfessorSession, MASTER_CREDENTIALS,
   getProfessorSession, getStudentGrades, saveStudentGrade, deleteStudentGrade, getStudents, updateProfessorAccount,
-  saveProfessorSession,
+  saveProfessorSession, validateCurrentAdminAccess,
   type Semester, type StudyMaterial, type FinancialCharge, type ClassRoom, type ClassSchedule,
   POLOS, type Polo,
 } from "@/lib/store"
@@ -125,18 +125,53 @@ export function AdminDashboard({ onLogout }: Props) {
     onLogout()
   }
 
+  const onLogoutRef = useRef(onLogout)
+  onLogoutRef.current = onLogout
+
   useEffect(() => {
-    async function fetchUser() {
-      const { data: { user } } = await supabase.auth.getUser()
-      if (user) {
-        setUsername(user.user_metadata?.full_name || "Professor")
-        setUserEmail(user.email || "")
-      } else if (session?.professorId === "master") {
+    let active = true
+    let timerId: number | null = null
+
+    async function fetchUser(knownUser?: any) {
+      const check = await validateCurrentAdminAccess(knownUser)
+      if (!active) return
+      if (!check.valid) {
+        clearProfessorSession()
+        onLogoutRef.current()
+        return
+      }
+
+      if (check.session?.professorId === "master") {
         setUsername(MASTER_CREDENTIALS.name)
         setUserEmail(MASTER_CREDENTIALS.email)
+      } else if (check.user) {
+        setUsername(check.user.user_metadata?.full_name || "Professor")
+        setUserEmail(check.user.email || "")
       }
     }
     fetchUser()
+
+    // Keep onAuthStateChange synchronous so Supabase auth locks are never deadlocked
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event: string, authSession: any) => {
+      if (!active) return
+      if (authSession?.user?.user_metadata?.type === "student") {
+        clearProfessorSession()
+        onLogoutRef.current()
+        return
+      }
+      if (event === "SIGNED_IN" || event === "USER_UPDATED") {
+        if (timerId !== null) window.clearTimeout(timerId)
+        timerId = window.setTimeout(() => {
+          fetchUser(authSession?.user ?? null)
+        }, 0)
+      }
+    })
+
+    return () => {
+      active = false
+      if (timerId !== null) window.clearTimeout(timerId)
+      subscription.unsubscribe()
+    }
   }, [supabase.auth, session?.professorId])
 
   const menuGroups = useMemo(() => {

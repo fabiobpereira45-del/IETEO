@@ -1,8 +1,10 @@
 "use client"
 
-import { useState, useCallback, useEffect, useRef } from "react"
-import { Search, CheckCircle2, Loader2, QrCode, Copy, Check, ChevronRight, ArrowLeft, Smartphone, BookOpen } from "lucide-react"
+import { useState, useCallback, useEffect } from "react"
+import { Search, CheckCircle2, Loader2, QrCode, Copy, Check, ArrowLeft, Smartphone, BookOpen, CreditCard, ExternalLink, RefreshCw, Phone } from "lucide-react"
 import Image from "next/image"
+import { calculateChargesTotal, pickPackageDisciplineCharges, type CardInstallmentOption } from "@/lib/tuition"
+import { CardInstallmentSelector } from "@/components/card-installment-selector"
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 interface Charge {
@@ -21,9 +23,11 @@ interface Student {
     name: string
     enrollmentNumber: string
     status: string
+    phone?: string | null
+    email?: string | null
 }
 
-type Step = "search" | "charges" | "pix" | "confirmed"
+type Step = "search" | "charges" | "pix" | "card" | "confirmed"
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 function formatCPF(val: string) {
@@ -55,10 +59,19 @@ export default function PagarPage() {
     const [student, setStudent] = useState<Student | null>(null)
     const [charges, setCharges] = useState<Charge[]>([])
     const [selectedIds, setSelectedIds] = useState<string[]>([])
+    const [selectedInstallments, setSelectedInstallments] = useState<number>(1)
+    const [cardOption, setCardOption] = useState<CardInstallmentOption | null>(null)
     const [pixData, setPixData] = useState<{ pixQrcode: string; pixCopyPaste: string; asaasPaymentId: string } | null>(null)
     const [copied, setCopied] = useState(false)
-    const [polling, setPolling] = useState(false)
-    const pollingRef = useRef<NodeJS.Timeout | null>(null)
+    const [checkoutData, setCheckoutData] = useState<{
+        checkoutId: string
+        checkoutUrl: string
+        maxInstallments: number
+        selectedInstallments: number
+        totalValue: number
+        installmentValue?: number
+    } | null>(null)
+    const [checkingStatus, setCheckingStatus] = useState(false)
 
     // ── Step 1: Search student ─────────────────────────────────────────────────
     async function handleSearch(e: React.FormEvent) {
@@ -94,7 +107,7 @@ export default function PagarPage() {
         setSelectedIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id])
     }
 
-    // ── Step 3: Generate Pix ──────────────────────────────────────────────────
+    // ── Step 3A: Generate Pix ─────────────────────────────────────────────────
     async function handleGeneratePix() {
         if (selectedIds.length === 0) { setError("Selecione ao menos uma fatura."); return }
         setError("")
@@ -109,7 +122,6 @@ export default function PagarPage() {
             if (!res.ok) { setError(data.error || "Erro ao gerar Pix."); return }
             setPixData({ pixQrcode: data.pixQrcode, pixCopyPaste: data.pixCopyPaste, asaasPaymentId: data.asaasPaymentId })
             setStep("pix")
-            startPolling()
         } catch {
             setError("Erro ao gerar QR Code. Tente novamente.")
         } finally {
@@ -117,25 +129,88 @@ export default function PagarPage() {
         }
     }
 
-    // ── Polling: Check payment status ─────────────────────────────────────────
-    function startPolling() {
-        setPolling(true)
-        pollingRef.current = setInterval(async () => {
-            try {
-                const res = await fetch(`/api/pix/status?ids=${selectedIds.join(",")}`)
-                const data = await res.json()
-                if (data.allPaid) {
-                    stopPolling()
-                    setStep("confirmed")
-                }
-            } catch { /* ignore */ }
+    // ── Step 3B: Generate Asaas Checkout (Credit Card with selected installment) ──
+    async function handleGenerateCheckout() {
+        if (selectedIds.length === 0) { setError("Selecione ao menos uma fatura."); return }
+        setError("")
+        setLoading(true)
+        try {
+            const res = await fetch("/api/asaas/create-checkout", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    chargeIds: selectedIds,
+                    installments: selectedInstallments,
+                    returnPath: "/pagar",
+                })
+            })
+            const data = await res.json()
+            if (!res.ok) { setError(data.error || "Erro ao criar Checkout no Asaas."); return }
+            setCheckoutData({
+                checkoutId: data.checkoutId,
+                checkoutUrl: data.checkoutUrl,
+                maxInstallments: data.maxInstallments,
+                selectedInstallments: data.selectedInstallments ?? selectedInstallments,
+                totalValue: data.totalValue,
+                installmentValue: data.installmentValue,
+            })
+            setStep("card")
+            if (data.checkoutUrl) {
+                window.open(data.checkoutUrl, "_blank")
+            }
+        } catch {
+            setError("Erro ao gerar Checkout Asaas. Tente novamente.")
+        } finally {
+            setLoading(false)
+        }
+    }
+
+    function handleOpenCardStep() {
+        if (selectedIds.length === 0) { setError("Selecione ao menos uma fatura."); return }
+        // Guard: Asaas Checkout requires phone. Warn the student before even attempting.
+        const phone = student?.phone?.replace(/\D/g, "") || ""
+        if (phone.length < 10) {
+            setError("MISSING_PHONE")
+            return
+        }
+        setError("")
+        setCheckoutData(null)
+        setSelectedInstallments(1)
+        setCardOption(null)
+        setStep("card")
+    }
+
+    // ── Polling: Check payment status directly on Asaas + DB ──────────────────
+    const checkPaymentStatus = useCallback(async (manual = false) => {
+        if (selectedIds.length === 0) return
+        if (manual) setCheckingStatus(true)
+        try {
+            const res = await fetch("/api/asaas/check-status", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ chargeIds: selectedIds })
+            })
+            if (!res.ok) return
+            const data = await res.json()
+            if (data.status === "paid") {
+                setStep("confirmed")
+            }
+        } catch { /* ignore */ } finally {
+            if (manual) setCheckingStatus(false)
+        }
+    }, [selectedIds])
+
+    useEffect(() => {
+        const waitingPix = step === "pix" && !!pixData
+        const waitingCheckout = step === "card" && !!checkoutData
+        if (!waitingPix && !waitingCheckout) return
+
+        const timer = setInterval(() => {
+            checkPaymentStatus(false)
         }, 4000)
-    }
-    function stopPolling() {
-        setPolling(false)
-        if (pollingRef.current) clearInterval(pollingRef.current)
-    }
-    useEffect(() => () => stopPolling(), [])
+
+        return () => clearInterval(timer)
+    }, [step, pixData, checkoutData, checkPaymentStatus])
 
     // ── Copy to clipboard ─────────────────────────────────────────────────────
     async function handleCopy() {
@@ -146,7 +221,27 @@ export default function PagarPage() {
     }
 
     // ── Total selected ────────────────────────────────────────────────────────
-    const totalSelected = charges.filter(c => selectedIds.includes(c.id)).reduce((s, c) => s + c.amount, 0)
+    const selectedCharges = charges.filter(c => selectedIds.includes(c.id))
+    const { totalAmount: totalSelected, finalAmount, hasDiscount } = calculateChargesTotal(
+        selectedCharges,
+        { studentStatus: student?.status, paymentMethod: "pix" }
+    )
+    const { totalAmount: cardNetAmount } = calculateChargesTotal(
+        selectedCharges,
+        { studentStatus: student?.status, paymentMethod: "card" }
+    )
+    const trimesterPackage = pickPackageDisciplineCharges(charges, 3)
+    const semesterPackage = pickPackageDisciplineCharges(charges, 6)
+    const canTrimester = trimesterPackage.length === 3
+    const canSemester = semesterPackage.length === 6
+    const isTrimesterSelected =
+        canTrimester &&
+        selectedIds.length === 3 &&
+        trimesterPackage.every(c => selectedIds.includes(c.id))
+    const isSemesterSelected =
+        canSemester &&
+        selectedIds.length === 6 &&
+        semesterPackage.every(c => selectedIds.includes(c.id))
 
     // ─────────────────────────────────────────────────────────────────────────
     return (
@@ -168,9 +263,12 @@ export default function PagarPage() {
 
                 {/* Progress Dots */}
                 <div className="flex items-center justify-center gap-2 pt-5 pb-2">
-                    {(["search", "charges", "pix", "confirmed"] as Step[]).map((s, i) => (
-                        <div key={s} className={`h-2 rounded-full transition-all duration-300 ${step === s ? "w-8 bg-blue-400" : i < ["search","charges","pix","confirmed"].indexOf(step) ? "w-2 bg-blue-500/60" : "w-2 bg-white/20"}`} />
-                    ))}
+                    {[0, 1, 2, 3].map((i) => {
+                        const activeIndex = step === "search" ? 0 : step === "charges" ? 1 : step === "confirmed" ? 3 : 2
+                        return (
+                            <div key={i} className={`h-2 rounded-full transition-all duration-300 ${activeIndex === i ? "w-8 bg-blue-400" : i < activeIndex ? "w-2 bg-blue-500/60" : "w-2 bg-white/20"}`} />
+                        )
+                    })}
                 </div>
 
                 <div className="p-6">
@@ -180,7 +278,7 @@ export default function PagarPage() {
                         <div className="space-y-6">
                             <div className="text-center">
                                 <div className="inline-flex items-center gap-2 bg-blue-500/20 text-blue-300 text-xs font-semibold px-3 py-1.5 rounded-full mb-3">
-                                    <Smartphone className="h-3.5 w-3.5" /> Auto-Atendimento Pix
+                                    <Smartphone className="h-3.5 w-3.5" /> Auto-Atendimento Pix e Cartão
                                 </div>
                                 <h2 className="text-xl font-bold text-white">Pagar Fatura</h2>
                                 <p className="text-slate-400 text-sm mt-1">Informe seu CPF ou matrícula para localizar suas faturas em aberto.</p>
@@ -206,8 +304,8 @@ export default function PagarPage() {
                                 <div className="flex items-start gap-3">
                                     <div className="shrink-0 w-7 h-7 rounded-full bg-green-500/20 border border-green-500/40 flex items-center justify-center text-green-300 font-black text-xs">3</div>
                                     <div>
-                                        <p className="text-white text-sm font-semibold">Pague com o app do banco</p>
-                                        <p className="text-slate-400 text-xs">Selecione a fatura, gere o Pix e leia o QR Code gerado com seu banco.</p>
+                                        <p className="text-white text-sm font-semibold">Pague no Pix ou Cartão (até 12x)</p>
+                                        <p className="text-slate-400 text-xs">Selecione a fatura, escolha Pix ou Cartão de Crédito e o sistema valida automaticamente.</p>
                                     </div>
                                 </div>
                             </div>
@@ -276,6 +374,43 @@ export default function PagarPage() {
 
                             <p className="text-slate-300 text-sm">Selecione as faturas que deseja pagar:</p>
 
+                            {(canTrimester || canSemester) && (
+                                <div className="flex flex-wrap gap-2">
+                                    {canTrimester && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setSelectedIds(isTrimesterSelected ? [] : trimesterPackage.map(c => c.id))}
+                                            className={`flex-1 min-w-[140px] rounded-xl border px-3 py-2 text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                                                isTrimesterSelected
+                                                    ? "border-blue-400 bg-blue-500/25 text-white"
+                                                    : "border-white/15 bg-white/5 text-slate-200 hover:bg-white/10"
+                                            }`}
+                                        >
+                                            <span>Trimestre (3 meses)</span>
+                                            {student.status !== "pending" && (
+                                                <span className="bg-green-500/25 text-green-300 px-1.5 py-0.5 rounded text-[10px]">-5%</span>
+                                            )}
+                                        </button>
+                                    )}
+                                    {canSemester && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setSelectedIds(isSemesterSelected ? [] : semesterPackage.map(c => c.id))}
+                                            className={`flex-1 min-w-[140px] rounded-xl border px-3 py-2 text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                                                isSemesterSelected
+                                                    ? "border-blue-400 bg-blue-500/25 text-white"
+                                                    : "border-white/15 bg-white/5 text-slate-200 hover:bg-white/10"
+                                            }`}
+                                        >
+                                            <span>Semestre (6 meses)</span>
+                                            {student.status !== "pending" && (
+                                                <span className="bg-green-500/25 text-green-300 px-1.5 py-0.5 rounded text-[10px]">-5%</span>
+                                            )}
+                                        </button>
+                                    )}
+                                </div>
+                            )}
+
                             <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
                                 {charges.map(charge => {
                                     const selected = selectedIds.includes(charge.id)
@@ -301,22 +436,55 @@ export default function PagarPage() {
                                 })}
                             </div>
 
-                            {selectedIds.length >= 2 && (
+                            {hasDiscount && (
                                 <div className="bg-green-500/10 border border-green-500/20 rounded-xl p-3 flex items-center justify-between">
-                                    <span className="text-green-300 text-xs font-medium">🎉 Desconto 5% (2+ mensalidades)</span>
-                                    <span className="text-green-400 font-bold text-sm">{formatCurrency(totalSelected * 0.95)}</span>
+                                    <span className="text-green-300 text-xs font-medium">🎉 Desconto 5% no Pix (2+ mensalidades)</span>
+                                    <span className="text-green-400 font-bold text-sm">{formatCurrency(finalAmount)}</span>
                                 </div>
                             )}
 
-                            {error && <div className="bg-red-500/10 border border-red-500/30 text-red-300 text-sm rounded-xl px-4 py-3">{error}</div>}
+                            {error && error !== "MISSING_PHONE" && (
+                                <div className="bg-red-500/10 border border-red-500/30 text-red-300 text-sm rounded-xl px-4 py-3">{error}</div>
+                            )}
 
-                            <button
-                                onClick={handleGeneratePix}
-                                disabled={loading || selectedIds.length === 0}
-                                className="w-full py-3.5 rounded-xl bg-green-600 hover:bg-green-500 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-base transition-all duration-200 flex items-center justify-center gap-2 shadow-lg shadow-green-600/30"
-                            >
-                                {loading ? <Loader2 className="h-5 w-5 animate-spin" /> : <><QrCode className="h-5 w-5" /> Gerar QR Code Pix &nbsp;{selectedIds.length > 0 && `• ${formatCurrency(selectedIds.length >= 2 ? totalSelected * 0.95 : totalSelected)}`}</>}
-                            </button>
+                            {error === "MISSING_PHONE" && (
+                                <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-4 space-y-2">
+                                    <div className="flex items-center gap-2 text-amber-300 font-semibold text-sm">
+                                        <Phone className="h-4 w-4 flex-shrink-0" />
+                                        Telefone não cadastrado
+                                    </div>
+                                    <p className="text-slate-300 text-xs leading-relaxed">
+                                        O pagamento via Cartão no Asaas exige um telefone cadastrado em sua conta.
+                                        Acesse o <strong className="text-white">Portal do Aluno → Meu Perfil</strong> e cadastre seu telefone, depois tente novamente.
+                                    </p>
+                                    <p className="text-slate-400 text-xs">
+                                        Enquanto isso, você pode pagar normalmente via <strong className="text-green-400">Pix</strong> sem precisar de telefone.
+                                    </p>
+                                </div>
+                            )}
+
+                            <div className="space-y-2.5">
+                                <button
+                                    onClick={handleGeneratePix}
+                                    disabled={loading || selectedIds.length === 0}
+                                    className="w-full py-3.5 rounded-xl bg-green-600 hover:bg-green-500 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-base transition-all duration-200 flex items-center justify-center gap-2 shadow-lg shadow-green-600/30"
+                                >
+                                    {loading ? <Loader2 className="h-5 w-5 animate-spin" /> : <><QrCode className="h-5 w-5" /> Pagar com Pix &nbsp;{selectedIds.length > 0 && `• ${formatCurrency(finalAmount)}`}</>}
+                                </button>
+
+                                <button
+                                    onClick={handleOpenCardStep}
+                                    disabled={loading || selectedIds.length === 0}
+                                    className="w-full py-3.5 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-base transition-all duration-200 flex flex-col items-center justify-center gap-0.5 shadow-lg shadow-blue-600/30"
+                                >
+                                    <span className="flex items-center gap-2">
+                                        <CreditCard className="h-5 w-5" /> Cartão • Checkout Asaas (até 12x) &nbsp;{selectedIds.length > 0 && `• ${formatCurrency(cardNetAmount)}`}
+                                    </span>
+                                    <span className="text-[11px] font-medium text-blue-100/80">
+                                        Sem descontos • Taxas de operação/parcelamento repassadas
+                                    </span>
+                                </button>
+                            </div>
                         </div>
                     )}
 
@@ -324,7 +492,7 @@ export default function PagarPage() {
                     {step === "pix" && pixData && (
                         <div className="space-y-5">
                             <div className="flex items-center gap-3">
-                                <button onClick={() => { stopPolling(); setStep("charges") }} className="text-slate-400 hover:text-white transition-colors">
+                                <button onClick={() => setStep("charges")} className="text-slate-400 hover:text-white transition-colors">
                                     <ArrowLeft className="h-5 w-5" />
                                 </button>
                                 <div>
@@ -372,7 +540,151 @@ export default function PagarPage() {
                                 <p className="text-amber-300 text-sm font-medium">Aguardando confirmação do pagamento...</p>
                             </div>
 
+                            <button
+                                onClick={() => checkPaymentStatus(true)}
+                                disabled={checkingStatus}
+                                className="w-full py-2.5 rounded-xl bg-white/10 hover:bg-white/15 disabled:opacity-50 text-white font-semibold text-sm transition-all flex items-center justify-center gap-2"
+                            >
+                                <RefreshCw className={`h-4 w-4 ${checkingStatus ? "animate-spin" : ""}`} />
+                                {checkingStatus ? "Verificando..." : "Já paguei — Verificar agora"}
+                            </button>
+
                             <p className="text-center text-slate-500 text-xs">Após o pagamento, esta tela será atualizada automaticamente.</p>
+                        </div>
+                    )}
+
+                    {/* ── STEP: ASAAS CHECKOUT (CREDIT CARD) ──────────── */}
+                    {step === "card" && (
+                        <div className="space-y-5">
+                            <div className="flex items-center gap-3">
+                                <button
+                                    onClick={() => { setError(""); setCheckoutData(null); setStep("charges") }}
+                                    className="text-slate-400 hover:text-white transition-colors"
+                                >
+                                    <ArrowLeft className="h-5 w-5" />
+                                </button>
+                                <div>
+                                    <h2 className="text-white font-bold text-lg">Checkout Asaas • Cartão</h2>
+                                    <p className="text-slate-400 text-xs">
+                                        {checkoutData
+                                            ? `${checkoutData.selectedInstallments}x de ${formatCurrency(checkoutData.installmentValue ?? checkoutData.totalValue / checkoutData.selectedInstallments)} • validação automática`
+                                            : "Escolha o parcelamento (taxas repassadas ao aluno)"}
+                                    </p>
+                                </div>
+                            </div>
+
+                            {!checkoutData ? (
+                                <>
+                                    <div className="bg-white/5 border border-white/10 rounded-xl p-4 flex items-center justify-between">
+                                        <div>
+                                            <p className="text-slate-400 text-xs">Valor base ({selectedIds.length} {selectedIds.length === 1 ? "fatura" : "faturas"})</p>
+                                            <p className="text-amber-300 text-xs font-medium mt-0.5">Descontos exclusivos para Pix</p>
+                                        </div>
+                                        <span className="text-white font-bold text-xl">{formatCurrency(cardNetAmount)}</span>
+                                    </div>
+
+                                    <CardInstallmentSelector
+                                        chargeIds={selectedIds}
+                                        selectedInstallments={selectedInstallments}
+                                        onSelectInstallments={setSelectedInstallments}
+                                        onOptionChange={setCardOption}
+                                        variant="dark"
+                                    />
+
+                                    {error && error !== "MISSING_PHONE" && (
+                                        <div className="bg-red-500/10 border border-red-500/30 text-red-300 text-sm rounded-xl px-4 py-3">{error}</div>
+                                    )}
+
+                                    <button
+                                        onClick={handleGenerateCheckout}
+                                        disabled={loading || selectedIds.length === 0}
+                                        className="w-full py-3.5 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-95 disabled:opacity-50 text-white font-bold text-base transition-all duration-200 flex items-center justify-center gap-2 shadow-lg shadow-blue-600/30"
+                                    >
+                                        {loading ? (
+                                            <Loader2 className="h-5 w-5 animate-spin" />
+                                        ) : (
+                                            <>
+                                                <ExternalLink className="h-5 w-5" />
+                                                {cardOption
+                                                    ? `Ir para Checkout Asaas (${selectedInstallments}x • ${formatCurrency(cardOption.totalWithFees)})`
+                                                    : `Ir para Checkout Asaas (${selectedInstallments}x)`}
+                                            </>
+                                        )}
+                                    </button>
+                                </>
+                            ) : (
+                                <>
+                                    <div className="bg-white/5 border border-white/10 rounded-xl p-4 flex items-center justify-between">
+                                        <div>
+                                            <p className="text-slate-400 text-xs">Total com taxas ({selectedIds.length} {selectedIds.length === 1 ? "fatura" : "faturas"})</p>
+                                            <p className="text-blue-300 text-xs font-medium mt-0.5">
+                                                {checkoutData.selectedInstallments}x no Cartão de Crédito
+                                            </p>
+                                        </div>
+                                        <span className="text-white font-bold text-xl">{formatCurrency(checkoutData.totalValue)}</span>
+                                    </div>
+
+                                    <div className="bg-blue-500/10 border border-blue-500/30 rounded-xl p-4 space-y-2">
+                                        <p className="text-blue-200 text-sm font-semibold">
+                                            Checkout Asaas pronto ({checkoutData.selectedInstallments > 1 ? `${checkoutData.selectedInstallments}x` : "à vista"})
+                                        </p>
+                                        <p className="text-slate-300 text-xs leading-relaxed">
+                                            Preencha os dados do cartão na página oficial do Asaas. Assim que aprovado, esta tela confirma automaticamente.
+                                        </p>
+                                    </div>
+
+                                    <a
+                                        href={checkoutData.checkoutUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="w-full py-3.5 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-95 text-white font-bold text-base transition-all duration-200 flex items-center justify-center gap-2 shadow-lg shadow-blue-600/30"
+                                    >
+                                        <ExternalLink className="h-5 w-5" /> Abrir Checkout Asaas
+                                    </a>
+
+                                    {error && error !== "MISSING_PHONE" && (
+                                <div className="bg-red-500/10 border border-red-500/30 text-red-300 text-sm rounded-xl px-4 py-3">{error}</div>
+                            )}
+
+                            {error === "MISSING_PHONE" && (
+                                <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-4 space-y-2">
+                                    <div className="flex items-center gap-2 text-amber-300 font-semibold text-sm">
+                                        <Phone className="h-4 w-4 flex-shrink-0" />
+                                        Telefone não cadastrado
+                                    </div>
+                                    <p className="text-slate-300 text-xs leading-relaxed">
+                                        O pagamento via Cartão no Asaas exige um telefone cadastrado em sua conta.
+                                        Acesse o <strong className="text-white">Portal do Aluno → Meu Perfil</strong> e cadastre seu telefone, depois tente novamente.
+                                    </p>
+                                    <p className="text-slate-400 text-xs">
+                                        Enquanto isso, você pode pagar normalmente via <strong className="text-green-400">Pix</strong> sem precisar de telefone.
+                                    </p>
+                                </div>
+                            )}
+
+                                    <div className="flex items-center justify-center gap-2 bg-amber-500/10 border border-amber-500/20 rounded-xl py-3 px-4">
+                                        <Loader2 className="h-4 w-4 text-amber-400 animate-spin" />
+                                        <p className="text-amber-300 text-sm font-medium">Aguardando confirmação automática...</p>
+                                    </div>
+
+                                    <button
+                                        onClick={() => checkPaymentStatus(true)}
+                                        disabled={checkingStatus}
+                                        className="w-full py-2.5 rounded-xl bg-white/10 hover:bg-white/15 disabled:opacity-50 text-white font-semibold text-sm transition-all flex items-center justify-center gap-2"
+                                    >
+                                        <RefreshCw className={`h-4 w-4 ${checkingStatus ? "animate-spin" : ""}`} />
+                                        {checkingStatus ? "Verificando..." : "Já paguei — Verificar agora"}
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => { setError(""); setCheckoutData(null) }}
+                                        className="w-full py-2 text-xs text-slate-400 hover:text-white transition-colors"
+                                    >
+                                        Alterar parcelas
+                                    </button>
+                                </>
+                            )}
                         </div>
                     )}
 
@@ -396,7 +708,7 @@ export default function PagarPage() {
                             </div>
 
                             <button
-                                onClick={() => { setStep("search"); setIdentifier(""); setStudent(null); setCharges([]); setSelectedIds([]); setPixData(null) }}
+                                onClick={() => { setStep("search"); setIdentifier(""); setStudent(null); setCharges([]); setSelectedIds([]); setPixData(null); setCheckoutData(null) }}
                                 className="w-full py-3 rounded-xl bg-white/10 hover:bg-white/15 text-white font-semibold text-sm transition-all flex items-center justify-center gap-2"
                             >
                                 <ArrowLeft className="h-4 w-4" /> Nova Consulta

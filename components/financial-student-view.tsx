@@ -1,8 +1,15 @@
 "use client"
 
-import { useEffect, useState } from "react"
-import { Clock, DollarSign, CheckCircle2, AlertCircle, Loader2, XCircle, CreditCard, Copy, MessageCircle, QrCode, ChevronLeft, ArrowRight } from "lucide-react"
+import { useEffect, useState, useCallback } from "react"
+import { Clock, DollarSign, CheckCircle2, AlertCircle, Loader2, XCircle, CreditCard, Copy, MessageCircle, QrCode, ChevronLeft, ArrowRight, ExternalLink, RefreshCw, CalendarRange } from "lucide-react"
 import { type FinancialCharge, getFinancialCharges, getFinancialSettings, type FinancialSettings } from "@/lib/store"
+import { createClient } from "@/lib/supabase/client"
+import {
+    calculateChargesTotal,
+    pickPackageDisciplineCharges,
+    type CardInstallmentOption,
+} from "@/lib/tuition"
+import { CardInstallmentSelector } from "@/components/card-installment-selector"
 import { Button } from "@/components/ui/button"
 
 interface Props {
@@ -13,6 +20,7 @@ type PayStep = "method" | "pix" | "card" | "boleto" | "done"
 
 export function FinancialStudentView({ studentId }: Props) {
     const [charges, setCharges] = useState<FinancialCharge[]>([])
+    const [studentStatus, setStudentStatus] = useState<string>("active")
     const [loading, setLoading] = useState(true)
     const [settings, setSettings] = useState<FinancialSettings | null>(null)
 
@@ -28,23 +36,79 @@ export function FinancialStudentView({ studentId }: Props) {
     const [isGeneratingPix, setIsGeneratingPix] = useState(false)
     const [dynamicPix, setDynamicPix] = useState<{ qrcode?: string; copyPaste?: string } | null>(null)
 
-    async function load() {
-        setLoading(true)
-        const [allCharges, finSettings] = await Promise.all([
+    // Asaas Checkout State (Credit Card up to 12x)
+    const [isGeneratingCard, setIsGeneratingCard] = useState(false)
+    const [dynamicCheckout, setDynamicCheckout] = useState<{
+        checkoutId: string
+        checkoutUrl: string
+        maxInstallments: number
+        selectedInstallments: number
+        totalValue: number
+        installmentValue?: number
+    } | null>(null)
+    const [selectedCardInstallments, setSelectedCardInstallments] = useState(1)
+    const [cardOption, setCardOption] = useState<CardInstallmentOption | null>(null)
+    const [isCheckingStatus, setIsCheckingStatus] = useState(false)
+    const [paymentError, setPaymentError] = useState<string | null>(null)
+
+    const load = useCallback(async (silent = false) => {
+        if (!silent) setLoading(true)
+        const supabase = createClient()
+        const [allCharges, finSettings, studentRes] = await Promise.all([
             getFinancialCharges(),
-            getFinancialSettings()
+            getFinancialSettings(),
+            supabase.from("students").select("status").eq("id", studentId).maybeSingle()
         ])
         setCharges(allCharges.filter(c => c.studentId === studentId))
         setSettings(finSettings)
-        setLoading(false)
-    }
+        if (studentRes.data?.status) {
+            setStudentStatus(studentRes.data.status)
+        }
+        if (!silent) setLoading(false)
+    }, [studentId])
 
-    useEffect(() => { load() }, [studentId])
+    useEffect(() => { load() }, [load])
+
+    const checkPaymentStatus = useCallback(async (manual = false) => {
+        if (selectedChargeIds.length === 0) return
+        if (manual) setIsCheckingStatus(true)
+        try {
+            const res = await fetch("/api/asaas/check-status", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ chargeIds: selectedChargeIds })
+            })
+            if (!res.ok) return
+            const data = await res.json()
+            if (data.status === "paid") {
+                setPayStep("done")
+                setSelectedChargeIds([])
+                await load(true)
+            }
+        } catch {
+            // Silent retry on background poll
+        } finally {
+            if (manual) setIsCheckingStatus(false)
+        }
+    }, [selectedChargeIds, load])
+
+    // Auto-poll Asaas while waiting on Pix or Checkout confirmation
+    useEffect(() => {
+        const waitingPix = showPayModal && payStep === "pix" && !!dynamicPix
+        const waitingCard = showPayModal && payStep === "card" && !!dynamicCheckout
+        if (!waitingPix && !waitingCard) return
+
+        const timer = setInterval(() => {
+            checkPaymentStatus(false)
+        }, 4000)
+
+        return () => clearInterval(timer)
+    }, [showPayModal, payStep, dynamicPix, dynamicCheckout, checkPaymentStatus])
 
     function getStatusBadge(status: string) {
         if (status === 'paid') return <span className="bg-green-100 text-green-700 text-xs px-2 py-0.5 rounded-full font-medium flex items-center gap-1"><CheckCircle2 className="h-3 w-3" /> Pago</span>
         if (status === 'late') return <span className="bg-red-100 text-red-700 text-xs px-2 py-0.5 rounded-full font-medium flex items-center gap-1"><AlertCircle className="h-3 w-3" /> Atrasado</span>
-        if (status === 'cancelled') return <span className="bg-muted text-muted-foreground text-xs px-2 py-0.5 rounded-full font-medium flex items-center gap-1">Cancelado</span>
+        if (status === 'cancelled') return <span className="bg-muted text-muted-foreground text-xs px-2 py-0.5 rounded-full font-medium flex items-center gap-1">Desabilitada</span>
         if (status === 'bolsa100') return <span className="bg-blue-100 text-blue-700 text-xs px-2 py-0.5 rounded-full font-medium flex items-center gap-1">Bolsa 100%</span>
         if (status === 'bolsa50') return <span className="bg-blue-100 text-blue-700 text-xs px-2 py-0.5 rounded-full font-medium flex items-center gap-1">Bolsa 50%</span>
         if (status === 'isento') return <span className="bg-purple-100 text-purple-700 text-xs px-2 py-0.5 rounded-full font-medium flex items-center gap-1">Isento</span>
@@ -68,6 +132,8 @@ export function FinancialStudentView({ studentId }: Props) {
     function openModal() {
         setPayStep("method")
         setDynamicPix(null)
+        setDynamicCheckout(null)
+        setPaymentError(null)
         setPixCopied(false)
         setShowPayModal(true)
     }
@@ -75,11 +141,14 @@ export function FinancialStudentView({ studentId }: Props) {
     function closeModal() {
         setShowPayModal(false)
         setDynamicPix(null)
+        setDynamicCheckout(null)
+        setPaymentError(null)
         setPayStep("method")
     }
 
     async function handleGenerateAsaasPix() {
         setIsGeneratingPix(true)
+        setPaymentError(null)
         try {
             const res = await fetch("/api/asaas/create-pix", {
                 method: "POST",
@@ -92,11 +161,45 @@ export function FinancialStudentView({ studentId }: Props) {
                 qrcode: data.pixQrcode,
                 copyPaste: data.pixCopyPaste
             })
-            load()
+            load(true)
         } catch (error: any) {
-            alert(error.message)
+            setPaymentError(error.message)
         } finally {
             setIsGeneratingPix(false)
+        }
+    }
+
+    async function handleGenerateAsaasCheckout() {
+        setIsGeneratingCard(true)
+        setPaymentError(null)
+        try {
+            const res = await fetch("/api/asaas/create-checkout", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    chargeIds: selectedChargeIds,
+                    returnPath: "/",
+                    installments: selectedCardInstallments,
+                })
+            })
+            const data = await res.json()
+            if (!res.ok) throw new Error(data.error || "Erro ao criar Checkout no Asaas.")
+            setDynamicCheckout({
+                checkoutId: data.checkoutId,
+                checkoutUrl: data.checkoutUrl,
+                maxInstallments: data.maxInstallments,
+                selectedInstallments: data.selectedInstallments || selectedCardInstallments,
+                totalValue: data.totalValue,
+                installmentValue: data.installmentValue,
+            })
+            load(true)
+            if (data.checkoutUrl) {
+                window.open(data.checkoutUrl, "_blank")
+            }
+        } catch (error: any) {
+            setPaymentError(error.message)
+        } finally {
+            setIsGeneratingCard(false)
         }
     }
 
@@ -127,10 +230,28 @@ export function FinancialStudentView({ studentId }: Props) {
     const pendingCharges = sortedCharges.filter(c => c.status === 'pending' || c.status === 'late')
 
     const selectedCharges = sortedCharges.filter(c => selectedChargeIds.includes(c.id))
-    const totalSelectedAmount = selectedCharges.reduce((acc, curr) => acc + curr.amount, 0)
-    const monthlyCount = selectedCharges.filter(c => c.type === 'monthly').length
-    const hasDiscount = monthlyCount >= 2
-    const finalAmount = hasDiscount ? totalSelectedAmount * 0.95 : totalSelectedAmount
+    const {
+        totalAmount: totalSelectedAmount,
+        hasDiscount,
+        finalAmount,
+    } = calculateChargesTotal(selectedCharges, { studentStatus, paymentMethod: "pix" })
+    const cardNetAmount = calculateChargesTotal(selectedCharges, {
+        studentStatus,
+        paymentMethod: "card",
+    }).totalAmount
+
+    const trimesterPackage = pickPackageDisciplineCharges(pendingCharges, 3)
+    const semesterPackage = pickPackageDisciplineCharges(pendingCharges, 6)
+    const canSelectTrimester = trimesterPackage.length === 3
+    const canSelectSemester = semesterPackage.length === 6
+    const isTrimesterSelected =
+        canSelectTrimester &&
+        selectedChargeIds.length === 3 &&
+        trimesterPackage.every(c => selectedChargeIds.includes(c.id))
+    const isSemesterSelected =
+        canSelectSemester &&
+        selectedChargeIds.length === 6 &&
+        semesterPackage.every(c => selectedChargeIds.includes(c.id))
 
     // ─── Step screen renders ───────────────────────────────────────────────────
 
@@ -141,13 +262,17 @@ export function FinancialStudentView({ studentId }: Props) {
                 <div className="bg-gradient-to-br from-slate-800 to-slate-900 rounded-2xl p-5 text-center text-white shadow-lg">
                     {hasDiscount && (
                         <span className="text-[11px] bg-green-400/20 text-green-300 border border-green-400/30 px-3 py-1 rounded-full font-bold mb-2 inline-block">
-                            🎉 Desconto de 5% aplicado!
+                            🎉 Desconto de 5% no Pix!
                         </span>
                     )}
-                    <p className="text-xs text-slate-400 font-semibold uppercase tracking-widest mt-1">Total a pagar</p>
+                    <p className="text-xs text-slate-400 font-semibold uppercase tracking-widest mt-1">
+                        {hasDiscount ? "Total no Pix (com 5% de desconto)" : "Total selecionado"}
+                    </p>
                     <p className="text-4xl font-black tracking-tight mt-1">R$ {finalAmount.toFixed(2)}</p>
                     {hasDiscount && (
-                        <p className="text-xs text-slate-400 line-through mt-1">era R$ {totalSelectedAmount.toFixed(2)}</p>
+                        <p className="text-xs text-slate-400 line-through mt-1">
+                            Valor integral (Cartão/Boleto): R$ {cardNetAmount.toFixed(2)}
+                        </p>
                     )}
                     <p className="text-xs text-slate-400 mt-2">
                         {selectedChargeIds.length} fatura{selectedChargeIds.length !== 1 ? "s" : ""} selecionada{selectedChargeIds.length !== 1 ? "s" : ""}
@@ -186,22 +311,27 @@ export function FinancialStudentView({ studentId }: Props) {
                     <ArrowRight className="h-5 w-5 text-amber-500" />
                 </button>
 
-                {/* Card option */}
-                {settings?.creditCardUrl && (
-                    <button
-                        onClick={() => setPayStep("card")}
-                        className="w-full flex items-center gap-4 bg-blue-50 border-2 border-blue-300 rounded-2xl p-4 text-left hover:bg-blue-100 active:scale-[0.98] transition-all shadow-sm"
-                    >
-                        <div className="bg-blue-500 rounded-xl p-3 flex-shrink-0">
-                            <CreditCard className="h-6 w-6 text-white" />
-                        </div>
-                        <div className="flex-1">
-                            <p className="font-black text-blue-800 text-base">Cartão de Crédito</p>
-                            <p className="text-xs text-blue-700/80 font-medium">Link de pagamento externo seguro</p>
-                        </div>
-                        <ArrowRight className="h-5 w-5 text-blue-500" />
-                    </button>
-                )}
+                {/* Card option (Checkout Asaas) */}
+                <button
+                    onClick={() => {
+                        setPaymentError(null)
+                        setDynamicCheckout(null)
+                        setSelectedCardInstallments(1)
+                        setPayStep("card")
+                    }}
+                    className="w-full flex items-center gap-4 bg-blue-50 border-2 border-blue-400 rounded-2xl p-4 text-left hover:bg-blue-100 active:scale-[0.98] transition-all shadow-sm"
+                >
+                    <div className="bg-blue-600 rounded-xl p-3 flex-shrink-0">
+                        <CreditCard className="h-6 w-6 text-white" />
+                    </div>
+                    <div className="flex-1">
+                        <p className="font-black text-blue-800 text-base">Cartão • Checkout Asaas</p>
+                        <p className="text-xs text-blue-700/80 font-medium">
+                            Base R$ {cardNetAmount.toFixed(2)} (sem descontos) + taxas Asaas • Até 12x
+                        </p>
+                    </div>
+                    <ArrowRight className="h-5 w-5 text-blue-500" />
+                </button>
             </div>
         )
     }
@@ -246,15 +376,26 @@ export function FinancialStudentView({ studentId }: Props) {
                             {pixCopied ? "✅ Copiado! Agora cole no seu banco" : "Copiar Código Pix"}
                         </Button>
 
-                        <p className="text-xs text-green-700 text-center font-medium">
-                            A liberação no sistema ocorrerá automaticamente após o pagamento.
-                        </p>
+                        <div className="flex items-center justify-center gap-2 bg-green-50 border border-green-200 rounded-xl py-2.5 px-3">
+                            <Loader2 className="h-3.5 w-3.5 text-green-600 animate-spin" />
+                            <p className="text-xs text-green-700 font-medium">Aguardando confirmação automática...</p>
+                        </div>
+
+                        <Button
+                            variant="outline"
+                            onClick={() => checkPaymentStatus(true)}
+                            disabled={isCheckingStatus}
+                            className="w-full h-11 border-green-300 text-green-700 hover:bg-green-50 font-bold rounded-xl"
+                        >
+                            {isCheckingStatus ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <RefreshCw className="h-4 w-4 mr-2" />}
+                            Já paguei — Verificar agora
+                        </Button>
 
                         <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-center">
-                            <p className="text-xs text-amber-800 font-bold mb-3">📋 Após pagar, envie o comprovante:</p>
+                            <p className="text-xs text-amber-800 font-bold mb-3">📋 Precisa enviar comprovante manualmente?</p>
                             <Button
                                 onClick={handleWhatsAppConfirm}
-                                className="w-full h-12 bg-green-500 hover:bg-green-600 text-white font-bold rounded-xl shadow"
+                                className="w-full h-11 bg-green-500 hover:bg-green-600 text-white font-bold rounded-xl shadow"
                             >
                                 <MessageCircle className="h-4 w-4 mr-2" />
                                 Enviar Comprovante via WhatsApp
@@ -264,6 +405,11 @@ export function FinancialStudentView({ studentId }: Props) {
                 ) : (
                     // ── Generate PIX ──
                     <div className="flex flex-col gap-4">
+                        {paymentError && (
+                            <div className="bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl p-3 font-medium">
+                                {paymentError}
+                            </div>
+                        )}
                         <div className="bg-white border-2 border-green-200 rounded-2xl p-5 flex flex-col items-center gap-3 text-center">
                             <div className="w-16 h-16 bg-green-100 rounded-full flex items-center justify-center">
                                 <QrCode className="h-8 w-8 text-green-600" />
@@ -346,45 +492,129 @@ export function FinancialStudentView({ studentId }: Props) {
     }
 
     function renderCardStep() {
+        const displayTotal = dynamicCheckout?.totalValue ?? cardOption?.totalWithFees ?? cardNetAmount
+        const displayInstallments = dynamicCheckout?.selectedInstallments ?? selectedCardInstallments
+
         return (
             <div className="flex flex-col gap-4">
                 <div className="bg-blue-600 rounded-2xl p-5 text-center text-white shadow-lg">
                     <CreditCard className="h-10 w-10 mx-auto mb-2 opacity-90" />
-                    <p className="text-xs font-semibold uppercase tracking-widest opacity-80">Pagamento via</p>
+                    <p className="text-xs font-semibold uppercase tracking-widest opacity-80">Checkout oficial Asaas</p>
                     <p className="text-2xl font-black tracking-tight">Cartão de Crédito</p>
-                    <p className="text-3xl font-black mt-2">R$ {finalAmount.toFixed(2)}</p>
+                    <p className="text-3xl font-black mt-2">R$ {displayTotal.toFixed(2)}</p>
+                    <p className="text-xs text-blue-100 mt-1 font-semibold">
+                        {displayInstallments > 1
+                            ? `${displayInstallments}x (com taxas de cartão repassadas)`
+                            : "1x à vista (com taxas de operação repassadas)"}
+                    </p>
                 </div>
 
-                <div className="bg-white border-2 border-blue-200 rounded-2xl p-5 flex flex-col items-center gap-3 text-center">
-                    <div className="w-16 h-16 bg-blue-100 rounded-full flex items-center justify-center">
-                        <CreditCard className="h-8 w-8 text-blue-600" />
-                    </div>
-                    <div>
-                        <p className="font-bold text-foreground">Link de pagamento seguro</p>
-                        <p className="text-sm text-muted-foreground mt-1">
-                            Você será redirecionado para a página de pagamento com cartão. É rápido e seguro.
-                        </p>
-                    </div>
-                </div>
+                {dynamicCheckout ? (
+                    <div className="flex flex-col gap-4">
+                        <div className="bg-blue-50 border border-blue-200 rounded-2xl p-4 text-center space-y-2">
+                            <p className="text-xs font-bold text-blue-700 uppercase tracking-widest">
+                                ✅ Checkout Asaas Pronto!
+                            </p>
+                            <p className="text-sm font-bold text-foreground">
+                                Total: R$ {dynamicCheckout.totalValue.toFixed(2)} ({dynamicCheckout.selectedInstallments}x{dynamicCheckout.installmentValue ? ` de R$ ${dynamicCheckout.installmentValue.toFixed(2)}` : ""})
+                            </p>
+                            <p className="text-xs text-muted-foreground">
+                                Conclua o pagamento na página oficial do Checkout Asaas. Assim que aprovado, esta tela confirma automaticamente.
+                            </p>
+                        </div>
 
+                        <Button
+                            onClick={() => window.open(dynamicCheckout.checkoutUrl, "_blank")}
+                            className="w-full h-14 bg-blue-600 hover:bg-blue-700 text-white font-black text-base rounded-2xl shadow-lg hover:shadow-xl hover:translate-y-[-2px] transition-all"
+                        >
+                            <ExternalLink className="h-5 w-5 mr-2" />
+                            Abrir Checkout Asaas
+                        </Button>
+
+                        <div className="flex items-center justify-center gap-2 bg-blue-50 border border-blue-200 rounded-xl py-2.5 px-3">
+                            <Loader2 className="h-3.5 w-3.5 text-blue-600 animate-spin" />
+                            <p className="text-xs text-blue-700 font-medium">Aguardando aprovação automática...</p>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                            <Button
+                                variant="outline"
+                                onClick={() => checkPaymentStatus(true)}
+                                disabled={isCheckingStatus}
+                                className="h-11 border-blue-300 text-blue-700 hover:bg-blue-50 font-bold rounded-xl text-xs"
+                            >
+                                {isCheckingStatus ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5 mr-1.5" />}
+                                Verificar agora
+                            </Button>
+                            <Button
+                                variant="ghost"
+                                onClick={() => {
+                                    setDynamicCheckout(null)
+                                    setPaymentError(null)
+                                }}
+                                className="h-11 text-muted-foreground hover:text-foreground font-semibold rounded-xl text-xs"
+                            >
+                                Alterar parcelas
+                            </Button>
+                        </div>
+                    </div>
+                ) : (
+                    <div className="flex flex-col gap-4">
+                        {paymentError && (
+                            <div className="bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl p-3 font-medium">
+                                {paymentError}
+                            </div>
+                        )}
+
+                        <CardInstallmentSelector
+                            chargeIds={selectedChargeIds}
+                            selectedInstallments={selectedCardInstallments}
+                            onSelectInstallments={setSelectedCardInstallments}
+                            onOptionChange={(opt) => setCardOption(opt)}
+                            variant="light"
+                        />
+
+                        <Button
+                            onClick={handleGenerateAsaasCheckout}
+                            disabled={isGeneratingCard}
+                            className="w-full h-16 bg-blue-600 hover:bg-blue-700 text-white font-black text-base rounded-2xl shadow-2xl shadow-blue-500/30 hover:translate-y-[-2px] transition-all disabled:opacity-70 disabled:translate-y-0"
+                        >
+                            {isGeneratingCard ? (
+                                <>
+                                    <Loader2 className="h-6 w-6 mr-3 animate-spin" />
+                                    Abrindo Checkout Asaas...
+                                </>
+                            ) : (
+                                <>
+                                    <ExternalLink className="h-6 w-6 mr-3" />
+                                    Ir para Checkout Asaas ({selectedCardInstallments}x)
+                                </>
+                            )}
+                        </Button>
+                    </div>
+                )}
+            </div>
+        )
+    }
+
+    function renderDoneStep() {
+        return (
+            <div className="flex flex-col items-center text-center gap-5 py-4">
+                <div className="w-20 h-20 bg-green-100 rounded-full flex items-center justify-center animate-pulse">
+                    <CheckCircle2 className="h-10 w-10 text-green-600" />
+                </div>
+                <div>
+                    <h4 className="text-2xl font-black text-foreground">Pagamento Confirmado!</h4>
+                    <p className="text-sm text-muted-foreground mt-2">
+                        Suas faturas foram baixadas automaticamente no sistema e seu recibo já está disponível.
+                    </p>
+                </div>
                 <Button
-                    onClick={() => window.open(settings?.creditCardUrl, "_blank")}
-                    className="w-full h-16 bg-blue-600 hover:bg-blue-700 text-white font-black text-base rounded-2xl shadow-2xl shadow-blue-500/30 hover:translate-y-[-2px] transition-all"
+                    onClick={closeModal}
+                    className="w-full h-14 bg-green-600 hover:bg-green-700 text-white font-black text-base rounded-2xl shadow-lg"
                 >
-                    <CreditCard className="h-6 w-6 mr-3" />
-                    Abrir Link de Pagamento
+                    Concluir e Ver Faturas
                 </Button>
-
-                <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-center">
-                    <p className="text-xs text-amber-800 font-bold mb-3">📋 Após pagar, envie o comprovante:</p>
-                    <Button
-                        onClick={handleWhatsAppConfirm}
-                        className="w-full h-12 bg-green-500 hover:bg-green-600 text-white font-bold rounded-xl shadow"
-                    >
-                        <MessageCircle className="h-4 w-4 mr-2" />
-                        Enviar Comprovante via WhatsApp
-                    </Button>
-                </div>
             </div>
         )
     }
@@ -394,8 +624,10 @@ export function FinancialStudentView({ studentId }: Props) {
         pix: "Pagar com Pix",
         card: "Pagar com Cartão",
         boleto: "Solicitar Boleto",
-        done: "Pagamento Enviado",
+        done: "Pagamento Confirmado",
     }
+
+    const activeStepIndex = payStep === "method" ? 0 : payStep === "done" ? 2 : 1
 
     return (
         <div className="flex flex-col gap-6">
@@ -411,9 +643,12 @@ export function FinancialStudentView({ studentId }: Props) {
 
                         {/* ── Modal header ── */}
                         <div className="flex items-center justify-between px-5 pt-5 pb-3 flex-shrink-0">
-                            {payStep !== "method" ? (
+                            {payStep !== "method" && payStep !== "done" ? (
                                 <button
-                                    onClick={() => setPayStep("method")}
+                                    onClick={() => {
+                                        setPaymentError(null)
+                                        setPayStep("method")
+                                    }}
                                     className="flex items-center gap-1 text-sm font-bold text-muted-foreground hover:text-foreground transition-colors"
                                 >
                                     <ChevronLeft className="h-4 w-4" /> Voltar
@@ -424,11 +659,11 @@ export function FinancialStudentView({ studentId }: Props) {
 
                             <div className="flex items-center gap-2">
                                 {/* Step indicators */}
-                                {(["method", "pix", "done"] as PayStep[]).map((s, i) => (
+                                {[0, 1, 2].map((i) => (
                                     <div
-                                        key={s}
-                                        className={`h-1.5 rounded-full transition-all duration-300 ${payStep === s ? "w-6 bg-accent" :
-                                            i < (["method", "pix", "done"] as PayStep[]).indexOf(payStep) ? "w-3 bg-accent/40" :
+                                        key={i}
+                                        className={`h-1.5 rounded-full transition-all duration-300 ${activeStepIndex === i ? "w-6 bg-accent" :
+                                            i < activeStepIndex ? "w-3 bg-accent/40" :
                                                 "w-3 bg-muted"
                                             }`}
                                     />
@@ -453,19 +688,66 @@ export function FinancialStudentView({ studentId }: Props) {
                             {payStep === "pix" && renderPixStep()}
                             {payStep === "boleto" && renderBoletoStep()}
                             {payStep === "card" && renderCardStep()}
+                            {payStep === "done" && renderDoneStep()}
                         </div>
                     </div>
                 </div>
             )}
 
-            {/* ── Promo Banner ────────────────────────────────────────────────────── */}
+            {/* ── Promo Banner & Quick Packages ───────────────────────────────────── */}
             {hasPendingOrLate && (
-                <div className="bg-blue-50 border border-blue-200 text-blue-800 rounded-xl p-4 flex gap-3 text-sm shadow-sm group hover:scale-[1.01] transition-transform">
-                    <AlertCircle className="h-5 w-5 shrink-0 text-blue-500" />
-                    <div>
-                        <p className="font-bold mb-1">PROMOÇÃO: Pagamento em Lote</p>
-                        <p className="text-blue-700/80">Selecione <strong>2 ou mais mensalidades</strong> e ganhe <strong>5% de desconto</strong> automático no Pix ou Cartão!</p>
+                <div className="space-y-3">
+                    <div className="bg-blue-50 border border-blue-200 text-blue-800 rounded-xl p-4 flex gap-3 text-sm shadow-sm">
+                        <AlertCircle className="h-5 w-5 shrink-0 text-blue-500" />
+                        <div>
+                            <p className="font-bold mb-1">PROMOÇÃO: Pagamento em Lote / Trimestre / Semestre</p>
+                            <p className="text-blue-700/80">Selecione <strong>2 ou mais mensalidades</strong> (ou escolha um pacote abaixo do mês atual em diante) e ganhe <strong>5% de desconto</strong> automático no Pix ou Cartão!</p>
+                        </div>
                     </div>
+
+                    {(canSelectTrimester || canSelectSemester) && (
+                        <div className="bg-card border border-border rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div className="flex items-center gap-2.5">
+                                <div className="p-2 rounded-lg bg-accent/10 text-accent shrink-0">
+                                    <CalendarRange className="h-4 w-4" />
+                                </div>
+                                <div>
+                                    <p className="text-sm font-bold text-foreground">Seleção Rápida por Período</p>
+                                    <p className="text-xs text-muted-foreground">Seleciona automaticamente as disciplinas do mês atual e seguintes</p>
+                                </div>
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                                {canSelectTrimester && (
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant={isTrimesterSelected ? "default" : "outline"}
+                                        onClick={() => setSelectedChargeIds(isTrimesterSelected ? [] : trimesterPackage.map(c => c.id))}
+                                        className="gap-1.5"
+                                    >
+                                        <span>Trimestre (3 meses)</span>
+                                        {studentStatus !== "pending" && (
+                                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-green-500/20 text-green-700">-5%</span>
+                                        )}
+                                    </Button>
+                                )}
+                                {canSelectSemester && (
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant={isSemesterSelected ? "default" : "outline"}
+                                        onClick={() => setSelectedChargeIds(isSemesterSelected ? [] : semesterPackage.map(c => c.id))}
+                                        className="gap-1.5"
+                                    >
+                                        <span>Semestre (6 meses)</span>
+                                        {studentStatus !== "pending" && (
+                                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-green-500/20 text-green-700">-5%</span>
+                                        )}
+                                    </Button>
+                                )}
+                            </div>
+                        </div>
+                    )}
                 </div>
             )}
 

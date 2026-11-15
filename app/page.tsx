@@ -21,13 +21,15 @@ import { usePolo } from "@/lib/polo-context"
 import {
   getStudentSession,
   getSubmissionByEmailAndAssessment,
-  getProfessorSession,
+  validateCurrentAdminAccess,
+  clearProfessorSession,
   getFinancialSettings,
   type StudentSession,
   type StudentSubmission,
   type FinancialSettings,
   getAvailableSlots,
 } from "@/lib/store"
+import { createClient } from "@/lib/supabase/client"
 import { BookOpen, GraduationCap, ClipboardList, User, Users, MessageSquareQuote } from "lucide-react"
 
 type View = "polo-select" | "landing" | "public-exam-login" | "student-portal-login" | "student-assessment" | "student-result" | "professor-login" | "admin" | "student-dashboard"
@@ -46,38 +48,63 @@ export default function HomePage() {
   useEffect(() => {
     setMounted(true)
 
-    // Restore professor session
-    const profSession = getProfessorSession()
-    if (profSession) {
-      setView("admin")
-      return
-    }
+    let active = true
+    let timerId: number | null = null
 
-    // Restore student session
-    async function checkStudentSession() {
+    async function initApp() {
+      // Restore professor session ONLY if Supabase auth confirms it does not belong to a student
+      const adminCheck = await validateCurrentAdminAccess()
+      if (!active) return
+      if (adminCheck.valid) {
+        setView("admin")
+        return
+      }
+
+      // Restore student session
       const studentSession = getStudentSession()
-      // Only auto-restore assessment session if it actually has an assessmentId
       if (studentSession && studentSession.assessmentId && studentSession.assessmentId !== "portal") {
         const existing = await getSubmissionByEmailAndAssessment(studentSession.email, studentSession.assessmentId)
+        if (!active) return
         if (existing) {
           setSession(studentSession)
           setSubmission(existing)
-          // NO AUTO-REDIRECT: Let the user choose to resume from the landing page
         } else {
           setSession(studentSession)
-          // NO AUTO-REDIRECT: Let the user choose to resume from the landing page
         }
       }
-    }
 
-    async function fetchSlots() {
       const slots = await getAvailableSlots()
-      setAvailableSlots(slots)
+      if (active) setAvailableSlots(slots)
+      getFinancialSettings().then(s => { if (active) setFinSettings(s) })
     }
 
-    checkStudentSession()
-    fetchSlots()
-    getFinancialSettings().then(setFinSettings)
+    initApp()
+
+    // IMPORTANT: Keep onAuthStateChange synchronous — calling supabase.auth.getUser() inside it deadlocks GoTrue's Navigator Lock.
+    const supabase = createClient()
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event: string, authSession: any) => {
+      if (!active) return
+      if (authSession?.user?.user_metadata?.type === "student") {
+        clearProfessorSession()
+        setView(prev => (prev === "admin" ? "landing" : prev))
+        return
+      }
+      if (event === "SIGNED_IN" || event === "USER_UPDATED") {
+        if (timerId !== null) window.clearTimeout(timerId)
+        timerId = window.setTimeout(async () => {
+          if (!active) return
+          const check = await validateCurrentAdminAccess(authSession?.user ?? null)
+          if (active && !check.valid) {
+            setView(prev => (prev === "admin" ? "landing" : prev))
+          }
+        }, 0)
+      }
+    })
+    return () => {
+      active = false
+      if (timerId !== null) window.clearTimeout(timerId)
+      subscription.unsubscribe()
+    }
   }, [])
 
   // Once polo context is loaded for the FIRST time, auto-skip selector if polo was already saved.

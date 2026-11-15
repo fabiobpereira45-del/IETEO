@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react"
 // Version: 1.2.3 - Fixed Financial Status Logic
 import { toast } from "sonner"
-import { DollarSign, Plus, Eye, CheckCircle2, AlertCircle, Clock, Trash2, Zap, Loader2, Download, FileText, Pencil, Gift } from "lucide-react"
+import { DollarSign, Plus, Eye, CheckCircle2, AlertCircle, Clock, Trash2, Zap, Loader2, Download, FileText, Pencil, Gift, Ban, RotateCcw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -491,7 +491,7 @@ export function FinancialManager({ onRefresh, month, year, scope, poloFilter }: 
     function getStatusBadge(status: string) {
         if (status === 'paid') return <span className="bg-green-100 text-green-700 text-xs px-2 py-0.5 rounded font-medium flex items-center gap-1"><CheckCircle2 className="h-3 w-3" /> Pago</span>
         if (status === 'late') return <span className="bg-red-100 text-red-700 text-xs px-2 py-0.5 rounded font-medium flex items-center gap-1"><AlertCircle className="h-3 w-3" /> Atrasado</span>
-        if (status === 'cancelled') return <span className="bg-muted text-muted-foreground text-xs px-2 py-0.5 rounded font-medium flex items-center gap-1">Cancelado</span>
+        if (status === 'cancelled') return <span className="bg-muted text-muted-foreground text-xs px-2 py-0.5 rounded font-medium flex items-center gap-1">Desabilitada / Cancelada</span>
         if (status === 'bolsa100') return <span className="bg-blue-100 text-blue-700 text-xs px-2 py-0.5 rounded font-medium flex items-center gap-1">Bolsa 100%</span>
         if (status === 'bolsa50') return <span className="bg-blue-100 text-blue-700 text-xs px-2 py-0.5 rounded font-medium flex items-center gap-1">Bolsa 50%</span>
         if (status === 'isento') return <span className="bg-purple-100 text-purple-700 text-xs px-2 py-0.5 rounded font-medium flex items-center gap-1">Isento</span>
@@ -868,7 +868,21 @@ export function FinancialManager({ onRefresh, month, year, scope, poloFilter }: 
                                             </td>
                                             <td className="px-4 py-4 text-right">
                                                 <div className="flex justify-end items-center gap-1">
-                                                    {c.status !== 'paid' && c.status !== 'bolsa100' && c.status !== 'isento' ? (
+                                                    {c.status === 'cancelled' ? (
+                                                        <Button
+                                                            size="icon"
+                                                            variant="ghost"
+                                                            className="h-8 w-8 text-emerald-600 hover:bg-emerald-50"
+                                                            onClick={async () => {
+                                                                if (confirm("Deseja reativar esta cobrança para que o aluno possa visualizá-la e pagá-la?")) {
+                                                                    await handleStatusChange(c.id, 'pending')
+                                                                }
+                                                            }}
+                                                            title="Reativar Cobrança"
+                                                        >
+                                                            <RotateCcw className="h-4 w-4" />
+                                                        </Button>
+                                                    ) : c.status !== 'paid' && c.status !== 'bolsa100' && c.status !== 'isento' ? (
                                                         <>
                                                             <Button size="icon" variant="ghost" className="h-8 w-8 text-purple-600 hover:bg-purple-50" onClick={async () => {
                                                                 if(confirm("Deseja conceder isenção 100% para esta cobrança? O aluno não ficará com pendências.")) {
@@ -880,6 +894,19 @@ export function FinancialManager({ onRefresh, month, year, scope, poloFilter }: 
                                                                 setSettleAmount(c.amount.toString())
                                                                 setSettleModal(true)
                                                             }} title="Dar Baixa"><CheckCircle2 className="h-4 w-4" /></Button>
+                                                            <Button
+                                                                size="icon"
+                                                                variant="ghost"
+                                                                className="h-8 w-8 text-muted-foreground hover:bg-muted"
+                                                                onClick={async () => {
+                                                                    if (confirm("Deseja desabilitar esta cobrança para o aluno?")) {
+                                                                        await handleStatusChange(c.id, 'cancelled')
+                                                                    }
+                                                                }}
+                                                                title="Desabilitar Cobrança"
+                                                            >
+                                                                <Ban className="h-4 w-4" />
+                                                            </Button>
                                                         </>
                                                     ) : (
                                                         <Button size="icon" variant="ghost" className="h-8 w-8 text-amber-600 hover:bg-amber-50" onClick={() => setReverseId(c.id)} title="Estornar/Remover Baixa"><Clock className="h-4 w-4" /></Button>
@@ -1014,7 +1041,7 @@ export function FinancialManager({ onRefresh, month, year, scope, poloFilter }: 
                                     <SelectItem value="pending">Pendente</SelectItem>
                                     <SelectItem value="paid">Pago</SelectItem>
                                     <SelectItem value="late">Atrasado</SelectItem>
-                                    <SelectItem value="cancelled">Cancelado</SelectItem>
+                                    <SelectItem value="cancelled">Desabilitada / Cancelada</SelectItem>
                                     <SelectItem value="bolsa100">Bolsa 100%</SelectItem>
                                     <SelectItem value="bolsa50">Bolsa 50%</SelectItem>
                                 </SelectContent>

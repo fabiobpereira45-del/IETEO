@@ -1,12 +1,12 @@
 "use client"
 
 import { useState } from "react"
-import { BookOpen, Eye, EyeOff, Lock, Mail, UserPlus, LogIn, ArrowLeft, KeyRound, CheckCircle2 } from "lucide-react"
+import { BookOpen, Eye, EyeOff, Lock, Mail, LogIn, ArrowLeft, KeyRound, CheckCircle2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { createClient } from "@/lib/supabase/client"
-import { saveProfessorSession, MASTER_CREDENTIALS, ensureProfessorSync, getProfessorByEmail } from "@/lib/store"
+import { saveProfessorSession, clearProfessorSession, MASTER_CREDENTIALS, ensureProfessorSync, getProfessorByEmail } from "@/lib/store"
 
 interface Props {
   onLogin: () => void
@@ -14,9 +14,7 @@ interface Props {
 }
 
 export function ProfessorLogin({ onLogin, onBack }: Props) {
-  const [isSignUp, setIsSignUp] = useState(false)
   const [isForgot, setIsForgot] = useState(false)
-  const [name, setName] = useState("")
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [showPassword, setShowPassword] = useState(false)
@@ -28,7 +26,6 @@ export function ProfessorLogin({ onLogin, onBack }: Props) {
   function reset() {
     setError("")
     setMessage("")
-    setIsSignUp(false)
     setIsForgot(false)
   }
 
@@ -57,61 +54,67 @@ export function ProfessorLogin({ onLogin, onBack }: Props) {
     setMessage("")
     setLoading(true)
     try {
-      if (isSignUp) {
-        if (!name.trim()) { setError("O nome é obrigatório para o cadastro."); setLoading(false); return }
-        const { data, error: signUpError } = await supabase.auth.signUp({
-          email, password, options: { data: { full_name: name, role: "professor" } }
-        })
-        if (signUpError) throw signUpError
-        if (data.session) {
-          saveProfessorSession(data.user!.id, data.user!.user_metadata.role || "professor")
-          onLogin()
+      const normalizedEmail = email.toLowerCase().trim()
+      const isHardcodedMaster = normalizedEmail === MASTER_CREDENTIALS.email || normalizedEmail === "professor@ibad.com"
+
+      if (isHardcodedMaster && password === MASTER_CREDENTIALS.password) {
+        await supabase.auth.signOut({ scope: "local" }).catch(() => {})
+        const dbProfile = await getProfessorByEmail(normalizedEmail)
+        const finalAvatar = dbProfile?.avatar_url || null
+        saveProfessorSession("master", "master", finalAvatar)
+        onLogin()
+        return
+      }
+
+      const { data, error: signInError } = await supabase.auth.signInWithPassword({ email: normalizedEmail, password })
+      if (signInError) throw signInError
+      if (data.session) {
+        if (data.user.user_metadata?.type === "student") {
+          clearProfessorSession()
+          await supabase.auth.signOut({ scope: "local" }).catch(() => {})
+          throw new Error("Acesso negado. Alunos não têm permissão para acessar o painel administrativo.")
+        }
+
+        const metaType = data.user.user_metadata?.type
+        const fallbackRole =
+          metaType === "master" || metaType === "professor" || metaType === "secretary"
+            ? metaType
+            : undefined
+        const authRole = data.user.user_metadata?.role || fallbackRole
+        let finalRole = authRole
+        let finalId = data.user.id
+        let finalAvatar = null
+
+        const dbProfile = data.user.email ? await getProfessorByEmail(data.user.email) : null
+        if (dbProfile) {
+          finalId = dbProfile.id
+          finalRole = dbProfile.role
+          finalAvatar = dbProfile?.avatar_url || null
         } else {
-          setMessage("Cadastro realizado! Verifique seu e-mail para confirmar a conta.")
-          setIsSignUp(false)
-        }
-      } else {
-        const normalizedEmail = email.toLowerCase().trim()
-        const isHardcodedMaster = normalizedEmail === MASTER_CREDENTIALS.email || normalizedEmail === "professor@ibad.com"
-        
-        if (isHardcodedMaster && password === MASTER_CREDENTIALS.password) {
-            // Check if account exists in DB first to get photo, etc.
-            const dbProfile = await getProfessorByEmail(normalizedEmail)
-            const finalAvatar = dbProfile?.avatar_url || null
-            saveProfessorSession("master", "master", finalAvatar)
-            onLogin()
-            return
-        }
-        const { data, error: signInError } = await supabase.auth.signInWithPassword({ email, password })
-        if (signInError) throw signInError
-        if (data.session) {
-          // Fetch full profile from DB to seed the session correctly
-          const authRole = data.user.user_metadata?.role || data.user.user_metadata?.type
-          let finalRole = authRole
-          let finalId = data.user.id
-          let finalAvatar = null
-          
-          if (data.user.email) {
-            const dbProfile = await getProfessorByEmail(data.user.email)
-            if (dbProfile) {
-                finalId = dbProfile.id // Use DB ID instead of Auth UUID
-                finalRole = dbProfile.role
-                finalAvatar = dbProfile?.avatar_url || null
-            }
-          }
+          const { data: studentRow } = await supabase
+            .from("students")
+            .select("id")
+            .eq("auth_user_id", data.user.id)
+            .maybeSingle()
 
-          if (finalRole !== "master" && finalRole !== "professor" && finalRole !== "secretary") {
+          if (studentRow) {
+            clearProfessorSession()
             await supabase.auth.signOut()
-            throw new Error("Acesso negado. Esta área é restrita a professores e secretários.")
+            throw new Error("Acesso negado. Esta área é restrita a professores e administração.")
           }
-
-          saveProfessorSession(finalId, finalRole, finalAvatar)
-          // Sync ID with professor_accounts table
-          if (data.user.email) {
-            await ensureProfessorSync(data.user.email, data.user.id)
-          }
-          onLogin()
         }
+
+        if (finalRole !== "master" && finalRole !== "professor" && finalRole !== "secretary") {
+          clearProfessorSession()
+          await supabase.auth.signOut()
+          throw new Error("Acesso negado. Esta área é restrita a professores e secretários.")
+        }
+
+        saveProfessorSession(finalId, finalRole, finalAvatar)
+        if (data.user.email) {
+          await ensureProfessorSync(data.user.email, data.user.id)
+        }
+        onLogin()
       }
     } catch (err: any) {
       setError(err.message || "Ocorreu um erro na autenticação.")
@@ -159,29 +162,19 @@ export function ProfessorLogin({ onLogin, onBack }: Props) {
           </form>
         ) : (
           <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-            {isSignUp && (
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="prof-name" className="text-sm font-medium">Nome Completo</Label>
-                <div className="relative">
-                  <Input id="prof-name" type="text" placeholder="Seu nome" value={name} onChange={e => setName(e.target.value)} required={isSignUp} />
-                </div>
-              </div>
-            )}
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="prof-email" className="text-sm font-medium">E-mail</Label>
               <div className="relative">
                 <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
-                <Input id="prof-email" type="email" placeholder="professor@ibad.com" value={email} onChange={e => setEmail(e.target.value)} className="pl-9" required autoFocus />
+                <Input id="prof-email" type="email" placeholder="professor@ieteo.com" value={email} onChange={e => setEmail(e.target.value)} className="pl-9" required autoFocus />
               </div>
             </div>
             <div className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between">
                 <Label htmlFor="prof-password" className="text-sm font-medium">Senha</Label>
-                {!isSignUp && (
-                  <button type="button" onClick={() => { setIsForgot(true); setError(""); setMessage("") }} className="text-xs text-primary hover:underline transition-colors">
-                    Esqueci minha senha
-                  </button>
-                )}
+                <button type="button" onClick={() => { setIsForgot(true); setError(""); setMessage("") }} className="text-xs text-primary hover:underline transition-colors">
+                  Esqueci minha senha
+                </button>
               </div>
               <div className="relative">
                 <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
@@ -194,13 +187,8 @@ export function ProfessorLogin({ onLogin, onBack }: Props) {
             {error && <p className="text-sm text-destructive bg-destructive/10 rounded-lg px-3 py-2">{error}</p>}
             {message && <p className="text-sm text-green-600 bg-green-50 rounded-lg px-3 py-2">{message}</p>}
             <Button type="submit" className="w-full mt-2 font-semibold" disabled={loading}>
-              {loading ? "Processando..." : isSignUp ? <><UserPlus className="w-4 h-4 mr-2" /> Criar Conta</> : <><LogIn className="w-4 h-4 mr-2" /> Entrar</>}
+              {loading ? "Processando..." : <><LogIn className="w-4 h-4 mr-2" /> Entrar</>}
             </Button>
-            <div className="text-center mt-2">
-              <button type="button" onClick={() => { setIsSignUp(!isSignUp); setError(""); setMessage("") }} className="text-sm text-primary hover:underline transition-all">
-                {isSignUp ? "Já tenho uma conta. Fazer Login." : "Não tem conta? Criar nova conta."}
-              </button>
-            </div>
           </form>
         )}
       </div>

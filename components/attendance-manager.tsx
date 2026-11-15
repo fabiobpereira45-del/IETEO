@@ -18,7 +18,7 @@ import {
 import {
     type Discipline, type StudentProfile, type Attendance, type ClassRoom, type AttendanceLock,
     getDisciplines, getStudents, getAttendances, saveAttendance, getProfessorSession, getDisciplinesByProfessor, getClasses,
-    getAttendanceLock, lockAttendance, unlockAttendance, getAttendanceAnalysis, triggerAttendanceAlerts
+    getAttendanceLock, lockAttendance, unlockAttendance, getAttendanceAnalysis, triggerAttendanceAlerts, validateCurrentAdminAccess
 } from "@/lib/store"
 import { printAttendanceReportPDF, printDailyAttendancePDF, printAttendanceAnalysisPDF, printManualAttendanceSheetPDF } from "@/lib/pdf"
 
@@ -43,12 +43,20 @@ export function AttendanceManager({ poloFilter }: { poloFilter?: string }) {
     const [saving, setSaving] = useState(false)
     const [lockInfo, setLockInfo] = useState<AttendanceLock | null>(null)
     const [session, setSession] = useState<any>(null)
+    const [unauthorized, setUnauthorized] = useState(false)
 
     // Initialize
     useEffect(() => {
         async function loadData() {
             setLoading(true)
-            const s = getProfessorSession()
+            const check = await validateCurrentAdminAccess()
+            const s = check.session || getProfessorSession()
+            if (!check.valid || !s || (s.role !== 'master' && s.role !== 'professor' && s.role !== 'secretary')) {
+                setUnauthorized(true)
+                setLoading(false)
+                return
+            }
+            setUnauthorized(false)
             setSession(s)
             let d: Discipline[] = []
             
@@ -148,6 +156,18 @@ export function AttendanceManager({ poloFilter }: { poloFilter?: string }) {
         const isActive = s.status === 'active'
         return matchSearch && matchClass && isActive
     })
+
+    if (unauthorized) {
+        return (
+            <div className="p-8 text-center border border-destructive/30 bg-destructive/5 rounded-2xl max-w-lg mx-auto my-8">
+                <AlertCircle className="h-8 w-8 text-destructive mx-auto mb-3" />
+                <h3 className="text-base font-bold text-foreground">Acesso Restrito</h3>
+                <p className="text-sm text-muted-foreground mt-1">
+                    O Diário de Classe e registro de frequência é exclusivo para professores e administração.
+                </p>
+            </div>
+        )
+    }
 
     return (
         <div className="flex flex-col gap-6 w-full max-w-[1400px] mx-auto">

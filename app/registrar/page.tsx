@@ -4,6 +4,8 @@ import { useState, useEffect, Suspense } from "react"
 import { useSearchParams } from "next/navigation"
 import { GraduationCap, Users, Calendar, Clock, CheckCircle2, AlertCircle, Loader2, ArrowRight, ShieldCheck, MessageCircle, QrCode, CreditCard, MapPin, BookOpen } from "lucide-react"
 import { getPublicClasses, getFinancialSettings, type ClassRoom, type FinancialSettings, POLOS } from "@/lib/store"
+import { EnrollmentPaymentPanel } from "@/components/enrollment-payment-panel"
+import { type EnrollmentPlan, type PaymentMethod } from "@/lib/tuition"
 import {
     Dialog,
     DialogContent,
@@ -27,6 +29,10 @@ const DAY_LABEL: Record<string, string> = {
     thursday: "Quinta-feira",
     friday: "Sexta-feira",
     saturday: "Sábado",
+}
+
+function formatBirthDate(v: string) {
+    return v.replace(/\D/g, "").replace(/(\d{2})(\d)/, "$1/$2").replace(/(\d{2})(\d)/, "$1/$2").slice(0, 10)
 }
 
 function EnrollmentContent() {
@@ -53,14 +59,11 @@ function EnrollmentContent() {
     })
 
     const [loadingCep, setLoadingCep] = useState(false)
-    const [payMethod, setPayMethod] = useState<"pix" | "card" | null>(null)
     const [submitting, setSubmitting] = useState(false)
-    const [success, setSuccess] = useState<{ enrollmentNumber: string; studentId: string } | null>(null)
+    const [success, setSuccess] = useState<{ enrollmentNumber: string; studentId?: string } | null>(null)
     const [error, setError] = useState<string | null>(null)
     
-    // Pix/Payment states
-    const [pixCopied, setPixCopied] = useState(false)
-    const [enrolledChargeId, setEnrolledChargeId] = useState<string | null>(null)
+    // Payment states
     const [isPaidLater, setIsPaidLater] = useState(false)
     const [showConfirmModal, setShowConfirmModal] = useState(false)
 
@@ -161,24 +164,54 @@ function EnrollmentContent() {
 
     const isPersonalValid = form.name.trim() && form.email.trim().includes('@') && form.cpf.replace(/\D/g, '').length === 11 && form.birthDate.trim() && form.phone.trim() && form.address.trim() && form.church.trim() && form.pastor.trim()
 
-    async function handleCreateEnrollment() {
-        if (submitting) return
+    function resolveSelectedModality() {
+        if (!selectedClass) return "presencial"
+        if (selectedClass.modality) return selectedClass.modality
+        if (selectedClass.shift === "ead" || selectedClass.name.toLowerCase().includes("online")) return "online"
+        return "presencial"
+    }
+
+    function resolveBaseEnrollmentFee() {
+        const modality = resolveSelectedModality()
+        return modality === "online"
+            ? (settings?.enrollmentFeeOnline ?? settings?.enrollmentFee ?? 80)
+            : (settings?.enrollmentFee ?? 80)
+    }
+
+    async function handleCreateEnrollment(
+        plan: EnrollmentPlan = "single",
+        paymentMethod: PaymentMethod = "pix"
+    ) {
         setSubmitting(true)
         setError(null)
 
         try {
+            const modality = resolveSelectedModality()
+            const poloId = selectedClass?.poloId || "polo-tancredo-neves"
+            const baseFee = resolveBaseEnrollmentFee()
+
             const res = await fetch("/api/enrollment/create", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(form)
+                body: JSON.stringify({
+                    ...form,
+                    amount: baseFee,
+                    modality,
+                    poloId,
+                    enrollmentPlan: plan,
+                    paymentMethod,
+                })
             })
             const data = await res.json()
 
             if (!res.ok) throw new Error(data.error || "Erro ao realizar matrícula")
 
-            setEnrolledChargeId(data.chargeId)
-            setSuccess({ enrollmentNumber: data.enrollmentNumber, studentId: data.studentId })
-            return data
+            return {
+                chargeId: data.chargeId,
+                chargeIds: data.chargeIds || [data.chargeId],
+                studentId: data.studentId,
+                enrollmentNumber: data.enrollmentNumber,
+            }
         } catch (err: any) {
             setError(err.message)
             throw err
@@ -189,27 +222,20 @@ function EnrollmentContent() {
 
     async function handlePayLater() {
         try {
-            await handleCreateEnrollment()
+            const data = await handleCreateEnrollment("single")
             setIsPaidLater(true)
+            setSuccess({ enrollmentNumber: data.enrollmentNumber, studentId: data.studentId })
         } catch (e) {}
     }
 
-    async function handleCardPay() {
-        try {
-            await handleCreateEnrollment()
-            if (settings?.creditCardUrl) {
-                window.open(settings.creditCardUrl, "_blank")
-            }
-        } catch (e) {}
-    }
-
-    function handleWhatsAppConfirm() {
-        const message = `Olá! Acabei de realizar minha matrícula no IETEO.\n\n*Dados:* \nNome: ${form.name}\nCPF: ${form.cpf}\nMatrícula: ${success?.enrollmentNumber}\n\n*Estou enviando o comprovante de pagamento em anexo.*`
+    function handleWhatsAppConfirm(enrollmentNumber?: string) {
+        const num = enrollmentNumber || success?.enrollmentNumber || ""
+        const message = `Olá! Acabei de realizar minha matrícula no IETEO.\n\n*Dados:* \nNome: ${form.name}\nCPF: ${form.cpf}\nMatrícula: ${num}\n\n*Estou enviando o comprovante de pagamento em anexo.*`
         const encoded = encodeURIComponent(message)
         window.open(`https://wa.me/5571987539306?text=${encoded}`, "_blank")
     }
 
-    if (success && (isPaidLater || payMethod === 'card' || payMethod === 'pix')) {
+    if (success) {
         return (
             <div className="max-w-md mx-auto bg-card border border-border rounded-3xl p-8 shadow-2xl text-center space-y-6 animate-in fade-in zoom-in duration-500">
                 <div className="w-20 h-20 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-4">
@@ -229,7 +255,7 @@ function EnrollmentContent() {
                 </div>
                 <div className="space-y-3">
                     <button
-                        onClick={handleWhatsAppConfirm}
+                        onClick={() => handleWhatsAppConfirm()}
                         className="w-full bg-green-600 text-white font-bold py-4 rounded-2xl hover:bg-green-700 transition-all shadow-lg flex items-center justify-center gap-2"
                     >
                         <MessageCircle className="h-5 w-5" /> Confirmar no WhatsApp
@@ -350,10 +376,12 @@ function EnrollmentContent() {
                                     <label className="text-xs font-bold text-muted-foreground uppercase ml-1">Data de Nascimento *</label>
                                     <input
                                         required
-                                        type="date"
+                                        type="text"
+                                        maxLength={10}
                                         className="w-full bg-muted/30 border border-border rounded-2xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-accent transition-all"
+                                        placeholder="DD/MM/AAAA"
                                         value={form.birthDate}
-                                        onChange={e => setForm({ ...form, birthDate: e.target.value })}
+                                        onChange={e => setForm({ ...form, birthDate: formatBirthDate(e.target.value) })}
                                     />
                                 </div>
 
@@ -573,166 +601,31 @@ function EnrollmentContent() {
 
                     {step === 'payment' && (
                         <div className="space-y-6 animate-in slide-in-from-right-4 duration-300">
-                             <div className="space-y-4">
-                                <div className="flex items-center gap-3 mb-2">
-                                    <div className="p-2.5 rounded-xl bg-accent/10 text-accent">
-                                        <CreditCard className="h-5 w-5" />
-                                    </div>
-                                    <h3 className="text-xl font-bold">Matrícula + 1ª Mensalidade</h3>
-                                </div>
-                                <div className="bg-muted/40 border border-border rounded-2xl p-6 flex items-center justify-between">
-                                    <div className="space-y-0.5">
-                                        <p className="text-xs font-bold text-muted-foreground uppercase tracking-widest">Total a Pagar Agora</p>
-                                        <p className="text-sm text-muted-foreground">Inclui Matrícula e 1ª Mensalidade</p>
-                                    </div>
-                                    <span className="text-3xl font-black text-foreground">
-                                        R$ {(settings?.enrollmentFee || 120).toFixed(2)}
-                                    </span>
-                                </div>
+                            <EnrollmentPaymentPanel
+                                classId={form.classId}
+                                modality={resolveSelectedModality()}
+                                poloId={selectedClass?.poloId || "polo-tancredo-neves"}
+                                baseEnrollmentFee={resolveBaseEnrollmentFee()}
+                                pixKey={settings?.pixKey}
+                                returnPath="/registrar"
+                                creating={submitting}
+                                error={error}
+                                onClearError={() => setError(null)}
+                                onCreateEnrollment={handleCreateEnrollment}
+                                onPaymentConfirmed={({ enrollmentNumber }) => {
+                                    setIsPaidLater(false)
+                                    setSuccess({ enrollmentNumber })
+                                }}
+                                onPayLater={handlePayLater}
+                                onWhatsAppConfirm={handleWhatsAppConfirm}
+                            />
 
-                                {error && (
-                                    <div className="bg-red-50 border border-red-200 text-red-600 px-4 py-3 rounded-2xl flex items-center gap-3 animate-shake">
-                                        <AlertCircle className="h-5 w-5 shrink-0" />
-                                        <p className="text-sm font-medium">{error}</p>
-                                    </div>
-                                )}
-
-                                {!payMethod ? (
-                                    <div className="grid grid-cols-1 gap-3">
-                                        {/* Pix */}
-                                        <button
-                                            onClick={() => setPayMethod("pix")}
-                                            className="group flex items-center gap-4 p-5 rounded-2xl border-2 border-green-600 bg-green-50/50 hover:bg-green-50 transition-all text-left"
-                                        >
-                                            <div className="w-12 h-12 bg-green-600 rounded-xl flex items-center justify-center text-white shrink-0 group-hover:scale-110 transition-transform">
-                                                <QrCode className="h-7 w-7" />
-                                            </div>
-                                            <div className="flex-1">
-                                                <p className="font-bold text-green-800">Pagar com Pix</p>
-                                                <p className="text-xs text-green-700/70 font-medium tracking-tight">Liberação automática imediata</p>
-                                            </div>
-                                            <ArrowRight className="h-5 w-5 text-green-600 group-hover:translate-x-1 transition-transform" />
-                                        </button>
-
-                                        {/* Cartão */}
-                                        {settings?.creditCardUrl && (
-                                            <button
-                                                onClick={() => setPayMethod("card")}
-                                                className="group flex items-center gap-4 p-5 rounded-2xl border-2 border-blue-600 bg-blue-50/50 hover:bg-blue-50 transition-all text-left"
-                                            >
-                                                <div className="w-12 h-12 bg-blue-600 rounded-xl flex items-center justify-center text-white shrink-0 group-hover:scale-110 transition-transform">
-                                                    <CreditCard className="h-7 w-7" />
-                                                </div>
-                                                <div className="flex-1">
-                                                    <p className="font-bold text-blue-800">Cartão de Crédito</p>
-                                                    <p className="text-xs text-blue-700/70 font-medium tracking-tight">Parcele em até 12x via link seguro</p>
-                                                </div>
-                                                <ArrowRight className="h-5 w-5 text-blue-600 group-hover:translate-x-1 transition-transform" />
-                                            </button>
-                                        )}
-
-                                        {/* Pagar Depois */}
-                                        <button
-                                            onClick={handlePayLater}
-                                            disabled={submitting}
-                                            className="group flex items-center gap-4 p-5 rounded-2xl border-2 border-amber-500 bg-amber-50/50 hover:bg-amber-50 transition-all text-left disabled:opacity-50"
-                                        >
-                                            <div className="w-12 h-12 bg-amber-500 rounded-xl flex items-center justify-center text-white shrink-0 group-hover:scale-110 transition-transform">
-                                                {submitting ? <Loader2 className="h-6 w-6 animate-spin" /> : <Clock className="h-7 w-7" />}
-                                            </div>
-                                            <div className="flex-1">
-                                                <p className="font-bold text-amber-800">Efetuar matrícula e pagar depois</p>
-                                                <p className="text-xs text-amber-700/70 font-medium tracking-tight">Sua vaga fica reservada por 5 dias</p>
-                                            </div>
-                                            <ArrowRight className="h-5 w-5 text-amber-600 group-hover:translate-x-1 transition-transform" />
-                                        </button>
-                                    </div>
-                                ) : payMethod === 'pix' ? (
-                                    <div className="space-y-4 animate-in fade-in duration-300">
-                                        <div className="bg-white border-2 border-green-200 rounded-3xl p-6 shadow-sm space-y-4">
-                                            <div className="flex items-center gap-3">
-                                                <div className="w-10 h-10 bg-green-100 rounded-full flex items-center justify-center">
-                                                    <QrCode className="h-6 w-6 text-green-600" />
-                                                </div>
-                                                <h4 className="font-bold text-green-800">Chave Pix para Transferência</h4>
-                                            </div>
-                                            <div className="bg-muted/30 p-4 rounded-2xl border border-border">
-                                                <label className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest block mb-2">Chave Pix:</label>
-                                                <div className="flex items-center gap-3">
-                                                    <code className="text-sm font-mono font-bold flex-1 break-all">{settings?.pixKey || "Não configurada"}</code>
-                                                    <button
-                                                        onClick={async () => {
-                                                            if (settings?.pixKey) {
-                                                                await navigator.clipboard.writeText(settings.pixKey)
-                                                                setPixCopied(true)
-                                                                setTimeout(() => setPixCopied(false), 2000)
-                                                            }
-                                                        }}
-                                                        className="bg-green-600 text-white px-4 py-2 rounded-xl text-xs font-bold hover:bg-green-700 transition-colors shrink-0"
-                                                    >
-                                                        {pixCopied ? "Copiado!" : "Copiar"}
-                                                    </button>
-                                                </div>
-                                            </div>
-                                            <div className="bg-blue-50 p-4 rounded-2xl border border-blue-100">
-                                                <p className="text-xs text-blue-700 leading-relaxed font-medium">Após realizar o pagamento, clique no botão abaixo para gerar sua matrícula e confirmar o processo.</p>
-                                            </div>
-                                            {!success ? (
-                                                <button
-                                                    onClick={handleCreateEnrollment}
-                                                    disabled={submitting}
-                                                    className="w-full bg-primary text-primary-foreground font-bold py-4 rounded-2xl hover:bg-primary/95 transition-all shadow-lg flex items-center justify-center gap-2"
-                                                >
-                                                    {submitting ? <Loader2 className="h-5 w-5 animate-spin" /> : <><CheckCircle2 className="h-5 w-5" /> Concluir e Gerar Matrícula</>}
-                                                </button>
-                                            ) : (
-                                                <div className="bg-green-600 text-white p-4 rounded-2xl flex items-center gap-3 justify-center">
-                                                    <CheckCircle2 className="h-5 w-5" />
-                                                    <span className="font-bold">Matrícula Gerada com Sucesso!</span>
-                                                </div>
-                                            )}
-                                        </div>
-                                        <button onClick={() => setPayMethod(null)} className="w-full text-sm text-muted-foreground font-bold hover:text-foreground py-2 transition-colors">← Escolher outra forma</button>
-                                    </div>
-                                ) : payMethod === 'card' ? (
-                                    <div className="space-y-4 animate-in fade-in duration-300">
-                                        <div className="bg-white border-2 border-blue-200 rounded-3xl p-6 shadow-sm space-y-4">
-                                            <div className="flex items-center gap-3">
-                                                <div className="w-10 h-10 bg-blue-100 rounded-full flex items-center justify-center">
-                                                    <CreditCard className="h-6 w-6 text-blue-600" />
-                                                </div>
-                                                <h4 className="font-bold text-blue-800">Pagamento no Cartão</h4>
-                                            </div>
-                                            <p className="text-sm text-muted-foreground font-medium">Nós utilizamos gateways seguros. Clique no botão abaixo para abrir o link de pagamento e gerar sua matrícula.</p>
-                                            
-                                            {!success ? (
-                                                <button
-                                                    onClick={handleCardPay}
-                                                    disabled={submitting}
-                                                    className="w-full bg-blue-600 text-white font-bold py-4 rounded-2xl hover:bg-blue-700 transition-all shadow-lg flex items-center justify-center gap-2"
-                                                >
-                                                    {submitting ? <Loader2 className="h-5 w-5 animate-spin" /> : <><CreditCard className="h-5 w-5" /> Abrir Link e Gerar Matrícula</>}
-                                                </button>
-                                            ) : (
-                                                <div className="bg-green-600 text-white p-4 rounded-2xl flex items-center gap-3 justify-center">
-                                                    <CheckCircle2 className="h-5 w-5" />
-                                                    <span className="font-bold">Matrícula Gerada com Sucesso!</span>
-                                                </div>
-                                            )}
-                                        </div>
-                                        <button onClick={() => setPayMethod(null)} className="w-full text-sm text-muted-foreground font-bold hover:text-foreground py-2 transition-colors">← Escolher outra forma</button>
-                                    </div>
-                                ) : null}
-                             </div>
-                             
-                             {!payMethod && (
-                                <button
-                                    onClick={() => setStep('class')}
-                                    className="w-full text-sm text-muted-foreground font-bold hover:text-foreground py-2"
-                                >
-                                    ← Voltar para seleção de turma
-                                </button>
-                             )}
+                            <button
+                                onClick={() => setStep('class')}
+                                className="w-full text-sm text-muted-foreground font-bold hover:text-foreground py-2"
+                            >
+                                ← Voltar para seleção de turma
+                            </button>
                         </div>
                     )}
                 </div>

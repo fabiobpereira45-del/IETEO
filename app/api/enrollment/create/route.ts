@@ -1,11 +1,34 @@
 import { NextResponse } from "next/server"
 import { createClient } from "@supabase/supabase-js"
-import { triggerN8nWebhook } from "@/lib/n8n"
+import { previewTuitionSchedule, syncStudentTuitionWithClient } from "@/lib/student-tuition-server"
+import type { EnrollmentPlan, PaymentMethod } from "@/lib/tuition"
+
+function parseBirthDate(dateStr: string): string | null {
+    if (!dateStr) return null
+    dateStr = dateStr.trim()
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+        return dateStr
+    }
+    const parts = dateStr.split('/')
+    if (parts.length === 3) {
+        const [d, m, y] = parts
+        if (y.length === 4 && d.length <= 2 && m.length <= 2) {
+            return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`
+        }
+    }
+    return dateStr
+}
 
 export async function POST(req: Request) {
     try {
         const body = await req.json()
-        const { name, cpf, phone, address, church, pastor, classId, amount, poloId, modality, email, birthDate, cep } = body
+        const { name, cpf, phone, address, church, pastor, classId, amount, poloId, modality, email, birthDate, cep, enrollmentPlan, paymentMethod } = body
+
+        const plan: EnrollmentPlan =
+            enrollmentPlan === "trimester" || enrollmentPlan === "semester"
+                ? enrollmentPlan
+                : "single"
+        const resolvedMethod: PaymentMethod = paymentMethod === "card" ? "card" : "pix"
 
         if (!name || !cpf || !phone || !address || !church || !pastor) {
             return NextResponse.json({ error: "Todos os campos obrigatórios devem ser preenchidos." }, { status: 400 })
@@ -55,11 +78,13 @@ export async function POST(req: Request) {
 
         const nameUC = (name || "").toUpperCase().trim()
 
+        const resolvedBirthDate = parseBirthDate(birthDate)
+
         const { data: authUser, error: authError } = await supabase.auth.admin.createUser({
             email: studentEmail,
             password: "123456", // Senha padrão para primeiro acesso
             email_confirm: true,
-            user_metadata: { name: nameUC, type: 'student', birth_date: birthDate, cep }
+            user_metadata: { name: nameUC, type: 'student', birth_date: resolvedBirthDate, cep }
         })
 
         if (authError) {
@@ -91,7 +116,7 @@ export async function POST(req: Request) {
             modality: modality || 'presencial',
             status: 'pending'
         }
-        if (birthDate) studentPayload.birth_date = birthDate
+        if (resolvedBirthDate) studentPayload.birth_date = resolvedBirthDate
         if (cep) studentPayload.cep = cep
 
         let { data: student, error: studentErr } = await supabase
@@ -114,48 +139,43 @@ export async function POST(req: Request) {
         }
 
 
-        // Create enrollment charge
-        const dueDate = new Date()
-        dueDate.setDate(dueDate.getDate() + 3)
-
-        const { data: charge, error: chargeErr } = await supabase
-            .from('financial_charges')
-            .insert({
-                student_id: student.id,
-                type: 'enrollment',
-                description: `Matrícula - ${nameUC}`,
-                amount: amount || 0,
-                due_date: dueDate.toISOString().split('T')[0],
-                status: 'pending'
+        // Validate upcoming discipline count for trimester/semester packages
+        if (plan === "trimester" || plan === "semester") {
+            const schedule = await previewTuitionSchedule(supabase, {
+                classId: classId || null,
+                modality: modality || "presencial",
+                poloId: poloId || "polo-tancredo-neves",
             })
-            .select()
-            .single()
-
-        if (chargeErr) {
-            console.error("Erro ao criar cobrança:", chargeErr)
-            return NextResponse.json({ error: "Erro ao criar cobrança." }, { status: 500 })
+            const required = plan === "semester" ? 6 : 3
+            if (schedule.upcomingDisciplines.length < required) {
+                return NextResponse.json(
+                    {
+                        error: `Esta turma possui apenas ${schedule.upcomingDisciplines.length} disciplina(s) a partir do mês atual. São necessárias pelo menos ${required} para o pacote selecionado.`,
+                    },
+                    { status: 400 }
+                )
+            }
         }
 
-        // Trigger n8n WhatsApp (Online Enrollment)
-        /* TEMPORARILY DISABLED: Usuário enviará mensagens via comando humano
-        try {
-            await triggerN8nWebhook('matricula_realizada_online', {
-                type: 'online_enrollment',
-                name: name.trim(),
-                phone: phone.trim(),
-                enrollmentNumber,
-                amount: amount || 0,
-                dueDate: dueDate.toISOString().split('T')[0]
-            })
-        } catch (err) {
-            console.error("Erro ao disparar n8n em matrícula online:", err)
+        // Generate all canonical charges (enrollment + monthly, with pre-enrollment past months disabled)
+        const syncResult = await syncStudentTuitionWithClient(supabase, student.id, {
+            enrollmentPlan: plan,
+            paymentMethod: resolvedMethod,
+            baseEnrollmentFeeOverride: amount !== undefined && amount !== null ? Number(amount) : undefined,
+        })
+
+        const primaryChargeId = syncResult.enrollmentChargeId || syncResult.payableChargeIds[0] || null
+
+        if (!primaryChargeId && syncResult.payableChargeIds.length === 0) {
+            return NextResponse.json({ error: "Erro ao criar cobranças da matrícula." }, { status: 500 })
         }
-        */
 
         return NextResponse.json({
-            chargeId: charge.id,
+            chargeId: primaryChargeId,
+            chargeIds: syncResult.payableChargeIds,
             studentId: student.id,
-            enrollmentNumber
+            enrollmentNumber,
+            plan,
         })
     } catch (error: any) {
         console.error("Enrollment Error:", error)
