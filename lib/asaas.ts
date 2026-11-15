@@ -191,6 +191,22 @@ export async function prepareAsaasChargeContext(
 
     const baseUrl = getAsaasBaseUrl(config.mode)
 
+    // Validate the API key early by calling a lightweight Asaas endpoint
+    try {
+        const keyCheckRes = await fetch(`${baseUrl}/myAccount/status`, {
+            headers: { access_token: config.api_key },
+        })
+        if (keyCheckRes.status === 401 || keyCheckRes.status === 403) {
+            return {
+                ok: false,
+                error: "A chave de API do Asaas está inválida ou expirada. Verifique as configurações no painel administrativo.",
+                status: 500,
+            }
+        }
+    } catch {
+        // Network error – continue and let subsequent calls surface the real problem
+    }
+
     const { data: student } = await supabase
         .from("students")
         .select("*")
@@ -235,15 +251,25 @@ export async function prepareAsaasChargeContext(
         const existingCustomer = searchBody.data[0]
         asaasCustomerId = existingCustomer.id
 
-        // The Asaas Checkout API requires the customer to have both email AND phone.
+        // The Asaas Checkout API requires the customer to have email, phone AND address.
         // Patch any missing fields now so the checkout request succeeds.
-        const missingFields: Record<string, string> = {}
+        const missingFields: Record<string, any> = {}
         if (!existingCustomer.email && student.email) {
             missingFields.email = student.email
         }
         if (!existingCustomer.mobilePhone && !existingCustomer.phone) {
             const phone = normalizePhone(student.phone)
             if (phone) missingFields.mobilePhone = phone
+        }
+        // Asaas Checkout also requires address on the customer
+        if (!existingCustomer.address) {
+            missingFields.address = student.address || "Não informado"
+            missingFields.addressNumber = student.address_number || "S/N"
+            missingFields.province = student.neighborhood || student.province || "Não informado"
+            if (student.postal_code || student.cep) {
+                const cep = String(student.postal_code || student.cep).replace(/\D/g, "")
+                if (cep.length === 8) missingFields.postalCode = cep
+            }
         }
         if (Object.keys(missingFields).length > 0) {
             await fetch(`${baseUrl}/customers/${asaasCustomerId}`, {
@@ -254,15 +280,26 @@ export async function prepareAsaasChargeContext(
         }
     } else {
         const phone = normalizePhone(student.phone)
+        // Build address fields for customer creation (Asaas Checkout requires them)
+        const addressFields: Record<string, string> = {}
+        if (student.address) addressFields.address = student.address
+        addressFields.addressNumber = student.address_number || "S/N"
+        addressFields.province = student.neighborhood || student.province || "Não informado"
+        if (student.postal_code || student.cep) {
+            const cep = String(student.postal_code || student.cep).replace(/\D/g, "")
+            if (cep.length === 8) addressFields.postalCode = cep
+        }
+
         const createCustomerRes = await fetch(`${baseUrl}/customers`, {
             method: "POST",
             headers: { access_token: config.api_key, "Content-Type": "application/json" },
             body: JSON.stringify({
                 name: student.name || "Aluno IETEO",
                 cpfCnpj: cleanCpf,
-                // Always include email and phone on creation to satisfy the Checkout API requirement
+                // Always include email, phone and address on creation to satisfy Checkout API
                 ...(student.email ? { email: student.email } : {}),
                 ...(phone ? { mobilePhone: phone } : {}),
+                ...addressFields,
             }),
         })
         const customerBody = await createCustomerRes.json()

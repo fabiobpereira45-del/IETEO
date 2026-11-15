@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState, useCallback } from "react"
+import { createPortal } from "react-dom"
 import { Clock, DollarSign, CheckCircle2, AlertCircle, Loader2, XCircle, CreditCard, Copy, MessageCircle, QrCode, ChevronLeft, ArrowRight, ExternalLink, RefreshCw, CalendarRange } from "lucide-react"
 import { type FinancialCharge, getFinancialCharges, getFinancialSettings, type FinancialSettings } from "@/lib/store"
 import { createClient } from "@/lib/supabase/client"
@@ -23,6 +24,11 @@ export function FinancialStudentView({ studentId }: Props) {
     const [studentStatus, setStudentStatus] = useState<string>("active")
     const [loading, setLoading] = useState(true)
     const [settings, setSettings] = useState<FinancialSettings | null>(null)
+    const [mounted, setMounted] = useState(false)
+
+    useEffect(() => {
+        setMounted(true)
+    }, [])
 
     // Bulk Selection State
     const [selectedChargeIds, setSelectedChargeIds] = useState<string[]>([])
@@ -632,14 +638,14 @@ export function FinancialStudentView({ studentId }: Props) {
     return (
         <div className="flex flex-col gap-6">
 
-            {/* ── Payment Modal (Step-based) ─────────────────────────────────────── */}
-            {showPayModal && (
+            {/* ── Payment Modal rendered directly in document.body via Portal ── */}
+            {showPayModal && mounted && typeof document !== "undefined" && createPortal(
                 <div
-                    className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+                    className="fixed inset-0 bg-black/80 backdrop-blur-md z-[9999] flex items-center justify-center p-3 sm:p-4"
                     onClick={(e) => { if (e.target === e.currentTarget) closeModal() }}
                 >
-                    {/* Sheet slides up from bottom on mobile, centered on desktop */}
-                    <div className="bg-background w-full sm:max-w-md sm:rounded-3xl rounded-t-3xl shadow-2xl flex flex-col max-h-[92dvh] sm:max-h-[90vh] overflow-hidden animate-in slide-in-from-bottom-4 duration-300">
+                    {/* Centered Modal on mobile and desktop without layout-breaking transforms */}
+                    <div className="bg-background w-full max-w-md rounded-3xl shadow-2xl flex flex-col max-h-[90dvh] overflow-hidden border border-border/50">
 
                         {/* ── Modal header ── */}
                         <div className="flex items-center justify-between px-5 pt-5 pb-3 flex-shrink-0">
@@ -691,7 +697,8 @@ export function FinancialStudentView({ studentId }: Props) {
                             {payStep === "done" && renderDoneStep()}
                         </div>
                     </div>
-                </div>
+                </div>,
+                document.body
             )}
 
             {/* ── Promo Banner & Quick Packages ───────────────────────────────────── */}

@@ -394,7 +394,7 @@ export function StudentDashboard({ session, onBack, onLogout }: Props) {
                 </header>
 
                 {/* Content View */}
-                <main className="flex-1 overflow-y-auto p-4 md:p-8 animate-in fade-in bg-slate-50/50">
+                <main className="flex-1 overflow-y-auto p-4 md:p-8 bg-slate-50/50">
                     {dataLoading ? (
                         <div className="flex flex-col justify-center items-center h-full gap-3">
                             <Loader2 className="h-10 w-10 animate-spin text-primary opacity-40" />
