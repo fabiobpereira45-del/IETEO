@@ -1,7 +1,6 @@
 "use client"
 
 import { useEffect, useState, useCallback } from "react"
-import { createPortal } from "react-dom"
 import { Clock, DollarSign, CheckCircle2, AlertCircle, Loader2, XCircle, CreditCard, Copy, MessageCircle, QrCode, ChevronLeft, ArrowRight, ExternalLink, RefreshCw, CalendarRange } from "lucide-react"
 import { type FinancialCharge, getFinancialCharges, getFinancialSettings, type FinancialSettings } from "@/lib/store"
 import { createClient } from "@/lib/supabase/client"
@@ -24,23 +23,6 @@ export function FinancialStudentView({ studentId }: Props) {
     const [studentStatus, setStudentStatus] = useState<string>("active")
     const [loading, setLoading] = useState(true)
     const [settings, setSettings] = useState<FinancialSettings | null>(null)
-    const [mounted, setMounted] = useState(false)
-
-    useEffect(() => {
-        setMounted(true)
-    }, [])
-
-    // Prevent background scrolling on mobile/desktop when payment modal is open
-    useEffect(() => {
-        if (!mounted || typeof document === "undefined") return
-        if (showPayModal) {
-            const originalOverflow = document.body.style.overflow
-            document.body.style.overflow = "hidden"
-            return () => {
-                document.body.style.overflow = originalOverflow
-            }
-        }
-    }, [showPayModal, mounted])
 
     // Bulk Selection State
     const [selectedChargeIds, setSelectedChargeIds] = useState<string[]>([])
@@ -656,15 +638,15 @@ export function FinancialStudentView({ studentId }: Props) {
     return (
         <div className="flex flex-col gap-6">
 
-            {/* ── Payment Modal rendered directly in document.body via Portal ── */}
-            {showPayModal && mounted && typeof document !== "undefined" && document.body && createPortal(
+            {/* ── Payment Modal (Centralizado no Viewport - Mobile & Desktop) ── */}
+            {showPayModal && (
                 <div
-                    className="fixed inset-0 w-full h-[100dvh] bg-black/80 backdrop-blur-md z-[99999] flex items-center justify-center p-3 sm:p-4 overscroll-none touch-none"
+                    className="fixed inset-0 w-full h-full bg-black/80 backdrop-blur-md z-[9999] flex items-center justify-center p-3 sm:p-4"
                     onClick={(e) => { if (e.target === e.currentTarget) closeModal() }}
                 >
-                    {/* Centered Modal on mobile and desktop without layout-breaking transforms */}
+                    {/* Centered Modal on mobile and desktop */}
                     <div
-                        className="bg-background w-full max-w-md rounded-3xl shadow-2xl flex flex-col max-h-[85dvh] overflow-hidden border border-border/50 touch-auto"
+                        className="bg-background w-full max-w-md rounded-3xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden border border-border/50"
                         onClick={(e) => e.stopPropagation()}
                     >
 
@@ -718,8 +700,7 @@ export function FinancialStudentView({ studentId }: Props) {
                             {payStep === "done" && renderDoneStep()}
                         </div>
                     </div>
-                </div>,
-                document.body
+                </div>
             )}
 
             {/* ── Promo Banner & Quick Packages ───────────────────────────────────── */}
