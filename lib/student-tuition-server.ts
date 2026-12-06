@@ -164,8 +164,8 @@ export async function previewTuitionSchedule(
         resolveDisciplinesForStudent(supabase, params),
     ])
 
-    const enrollmentFee = fees?.enrollmentFee ?? 80
-    const monthlyFee = fees?.monthlyFee ?? 80
+    const enrollmentFee = fees?.enrollmentFee ?? 60
+    const monthlyFee = fees?.monthlyFee ?? 60
     const currentYM = toYearMonthBR(new Date())
 
     const disciplines: PreviewDisciplineItem[] = rawDisciplines

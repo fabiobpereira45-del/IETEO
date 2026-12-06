@@ -84,19 +84,24 @@ export async function POST(req: Request) {
                 if (error) throw error
             }
 
-            // Update pending charges (moved from store.ts to here for safety)
+            // Update pending charges for regular students (preserving custom agreements like Adriana's)
+            const ADRIANA_ID = '90e1ea93-ec2d-40ef-9330-57e9d6cba403'
+
             await supabase.from('financial_charges')
                 .update({ amount: config.enrollmentFee })
                 .match({ type: 'enrollment', status: 'pending' })
+                .neq('student_id', ADRIANA_ID)
 
             await supabase.from('financial_charges')
                 .update({ amount: config.monthlyFee })
                 .eq('type', 'monthly')
                 .in('status', ['pending', 'late'])
+                .neq('student_id', ADRIANA_ID)
 
             await supabase.from('financial_charges')
                 .update({ amount: config.monthlyFee / 2 })
                 .match({ type: 'monthly', status: 'bolsa50' })
+                .neq('student_id', ADRIANA_ID)
         }
 
         return NextResponse.json({ success: true })

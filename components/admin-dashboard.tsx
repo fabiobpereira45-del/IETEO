@@ -370,16 +370,6 @@ export function AdminDashboard({ onLogout }: Props) {
       <div className="flex-1 flex flex-col min-w-0">
         {/* Mobile Header */}
         <header className="lg:hidden h-16 border-b border-border/50 premium-gradient sticky top-0 z-40 px-4 flex items-center justify-between shadow-lg">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 flex items-center justify-center rounded-full shrink-0 overflow-hidden border border-white/20 shadow-md">
-              <img src="/ieteo-logo.jpg" alt="Logo" className="w-full h-full object-cover" />
-            </div>
-            <div>
-              <h1 className="font-bold text-white text-sm leading-tight">IETEO</h1>
-              <p className="text-[9px] text-white/70 uppercase tracking-widest font-semibold">Painel Administrativo</p>
-            </div>
-          </div>
-
           <Sheet open={isMobileMenuOpen} onOpenChange={setIsMobileMenuOpen}>
             <SheetTrigger asChild>
               <Button variant="ghost" size="icon" className="text-white hover:bg-white/10">
@@ -390,6 +380,16 @@ export function AdminDashboard({ onLogout }: Props) {
               {renderSidebar()}
             </SheetContent>
           </Sheet>
+
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 flex items-center justify-center rounded-full shrink-0 overflow-hidden border border-white/20 shadow-md">
+              <img src="/ieteo-logo.jpg" alt="Logo" className="w-full h-full object-cover" />
+            </div>
+            <div>
+              <h1 className="font-bold text-white text-sm leading-tight">IETEO</h1>
+              <p className="text-[9px] text-white/70 uppercase tracking-widest font-semibold">Painel Administrativo</p>
+            </div>
+          </div>
 
           <Button
             variant="ghost"
