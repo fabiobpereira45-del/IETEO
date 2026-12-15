@@ -17,7 +17,7 @@ const SHIFTS = [
 const MODALITIES = [
     { value: "presencial", label: "Presencial" },
     { value: "semi_presencial", label: "Semi Presencial (3 remotas, 1 presencial)" },
-    { value: "online", label: "100% Online" },
+    { value: "online", label: "EAD (100% Online)" },
 ]
 
 const DAYS = [
